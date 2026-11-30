@@ -1,6 +1,6 @@
 # 安装面板
 
-支持 Debian / Ubuntu、amd64 / arm64，使用原生 systemd。
+支持 Debian、Ubuntu 和 CentOS Linux 8，面板提供 amd64 / arm64 安装包，使用原生 systemd。
 
 ## 本地安装包
 

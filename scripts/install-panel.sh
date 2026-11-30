@@ -123,24 +123,32 @@ esac
 [[ "$PLATFORM" == el8 || "$PG_SOCKET" == /var/run/postgresql ]] || die '--db-socket 仅用于 CentOS RPM 实例'
 # Use only transaction-scoped repositories. Do not replace the host's repo files
 # or disable its PostgreSQL module, signature checks or SELinux.
-el8_dnf() {
- local version=$1 arch vault pgdg
- shift
+el8_repositories() {
+ local arch version component
  arch=$(uname -m)
- vault="https://archive.kernel.org/centos-vault/8.5.2111"
- pgdg="https://download.postgresql.org/pub/repos/yum"
- local opts=(--disablerepo='*')
- local component
+ version=$PG_VERSION
+ repo_ids=() repo_urls=() repo_keys=()
  for component in BaseOS AppStream PowerTools; do
-  opts+=(--repofrompath="fc-$component,$vault/$component/$arch/os"
-         --setopt="fc-$component.gpgcheck=1" --setopt="fc-$component.gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-centosofficial")
+  repo_ids+=("fc-$component")
+  repo_urls+=("https://archive.kernel.org/centos-vault/8.5.2111/$component/$arch/os")
+  repo_keys+=("file:///etc/pki/rpm-gpg/RPM-GPG-KEY-centosofficial")
  done
  for component in "$version" common; do
-  opts+=(--repofrompath="fc-pg-$component,$pgdg/$component/redhat/rhel-8-$arch"
-         --setopt="fc-pg-$component.module_hotfixes=1" --setopt="fc-pg-$component.gpgcheck=1"
-         --setopt="fc-pg-$component.gpgkey=$pgdg/keys/PGDG-RPM-GPG-KEY-RHEL")
+  repo_ids+=("fc-pg-$component")
+  repo_urls+=("https://download.postgresql.org/pub/repos/yum/$component/redhat/rhel-8-$arch")
+  repo_keys+=("https://download.postgresql.org/pub/repos/yum/keys/PGDG-RPM-GPG-KEY-RHEL")
  done
- dnf "${opts[@]}" "$@"
+}
+el8_install_packages() {
+ local i id
+ local opts=(--disablerepo='*')
+ for i in "${!repo_ids[@]}"; do
+  id=${repo_ids[i]}
+  opts+=(--repofrompath="$id,${repo_urls[i]}" --enablerepo="$id"
+         --setopt="$id.gpgcheck=1" --setopt="$id.gpgkey=${repo_keys[i]}")
+  if [[ "$id" == fc-pg-* ]]; then opts+=(--setopt="$id.module_hotfixes=1"); fi
+ done
+ dnf "${opts[@]}" -y install "$@"
 }
 if [[ "$PLATFORM" == el8 ]]; then
  command -v dnf >/dev/null || die '缺少 dnf'
@@ -151,6 +159,7 @@ if [[ "$PLATFORM" == el8 ]]; then
   for client in /usr/bin/psql /usr/pgsql-*/bin/psql; do
    [[ -x "$client" ]] || continue
    number=$(postgres_run "$client" -XAtw -h "$PG_SOCKET" -p "$DB_PORT" -d postgres -c 'SHOW server_version_num') || continue
+   [[ "$number" =~ ^[0-9]{6}$ ]] || continue
    live_major=$((number / 10000)); break
   done
   [[ -n "$live_major" ]] || die '已有数据库 socket，但无法以 postgres 身份查询版本'
@@ -158,6 +167,7 @@ if [[ "$PLATFORM" == el8 ]]; then
  fi
  PG_VERSION=${PG_VERSION:-${live_major:-16}}
  ((10#$PG_VERSION >= 14)) || die '需要 PostgreSQL 14 或更新版本，请选择其他实例'
+ el8_repositories
  PG_BIN="/usr/pgsql-$PG_VERSION/bin"
  PG_UNIT="postgresql-$PG_VERSION.service"
  if [[ -n "$live_major" ]]; then
@@ -182,7 +192,7 @@ if ((CHECK)); then
   if [[ -n "$live_major" ]]; then log "可复用：$PG_UNIT，socket $PG_SOCKET，端口 $DB_PORT"
   else log "需要 PostgreSQL $PG_VERSION RPM；正式安装时由 DNF 验证依赖和签名"
    if command -v curl >/dev/null && [[ ! -x "$PG_BIN/postgres" ]]; then
-    for url in "https://archive.kernel.org/centos-vault/8.5.2111/BaseOS/$(uname -m)/os" "https://archive.kernel.org/centos-vault/8.5.2111/AppStream/$(uname -m)/os" "https://archive.kernel.org/centos-vault/8.5.2111/PowerTools/$(uname -m)/os" "https://download.postgresql.org/pub/repos/yum/$PG_VERSION/redhat/rhel-8-$(uname -m)" "https://download.postgresql.org/pub/repos/yum/common/redhat/rhel-8-$(uname -m)"; do
+    for url in "${repo_urls[@]}"; do
      curl -fsSL --max-time 20 "$url/repodata/repomd.xml" -o /dev/null || die "软件源不可达：$url"
     done
     log 'RPM 仓库元数据可达'
@@ -243,7 +253,7 @@ if ((!SKIP_DEPS)); then
   packages=()
   for pkg in curl ca-certificates python3 openssl; do rpm -q "$pkg" >/dev/null || packages+=("$pkg"); done
   [[ -n "$live_major" || -x "$PG_BIN/postgres" ]] || packages+=("postgresql$PG_VERSION-server")
-  if ((${#packages[@]})); then el8_dnf "$PG_VERSION" -y install "${packages[@]}"; fi
+  if ((${#packages[@]})); then el8_install_packages "${packages[@]}"; fi
  fi
 fi
 db_tools=()

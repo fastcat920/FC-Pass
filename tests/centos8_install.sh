@@ -38,16 +38,43 @@ for name, file in [('manager','fc-passctl.sh'),('updater','fc-pass-update.py')]:
     s=s.replace('# PACKAGED_'+name.upper(),f"write_{name}_payload() {{\ncat <<'{marker}'\n{payload}\n{marker}\n}}")
 Path(sys.argv[1]).write_text(s)
 PY
-scp "${ssh_opts[@]}" -P 2222 "$work/panel.tar.gz" "$work/install-panel.sh" verify@127.0.0.1:
+scp "${ssh_opts[@]}" -P 2222 "$work/panel.tar.gz" "$work/install-panel.sh" scripts/install-agent.sh scripts/fc-passctl.sh scripts/fc-pass-update.py tests/centos8_forwarding.py verify@127.0.0.1:
 "${remote[@]}" 'sudo bash -se' <<'GUEST'
 set -euo pipefail
+umask 077
 grep -F 'CentOS Linux' /etc/os-release
 test "$(getenforce)" = Enforcing
 bash install-panel.sh --check
+# Bring up a real reverse proxy and active firewalld in this disposable guest.
+repos=(--disablerepo='*')
+for repo in BaseOS AppStream; do
+  repos+=(--repofrompath="vm-$repo,https://archive.kernel.org/centos-vault/8.5.2111/$repo/x86_64/os" --enablerepo="vm-$repo"
+          --setopt="vm-$repo.gpgcheck=1" --setopt="vm-$repo.gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-centosofficial")
+done
+dnf "${repos[@]}" -y install nginx firewalld
+systemctl enable --now firewalld
 install_panel() {
-  bash install-panel.sh --host 127.0.0.1 --yes --firewall skip --package "$PWD/panel.tar.gz" "$@" > /root/fc-pass-install-test.log
+  bash install-panel.sh --host 127.0.0.1 --yes --firewall auto --package "$PWD/panel.tar.gz" "$@" > /root/fc-pass-install-test.log
 }
 install_panel
+firewall-cmd --query-port=8080/tcp
+firewall-cmd --query-port=9443/tcp
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext 'subjectAltName=DNS:localhost' \
+  -keyout /etc/pki/tls/private/fc-pass.key -out /etc/pki/tls/certs/fc-pass.crt
+cat > /etc/nginx/conf.d/fc-pass.conf <<'NGINX'
+server {
+ listen 443 ssl;
+ server_name localhost;
+ ssl_certificate /etc/pki/tls/certs/fc-pass.crt;
+ ssl_certificate_key /etc/pki/tls/private/fc-pass.key;
+ location / { proxy_pass http://127.0.0.1:8080; proxy_set_header X-Forwarded-Proto https; }
+}
+NGINX
+setsebool httpd_can_network_connect on
+systemctl enable --now nginx
+curl --cacert /etc/pki/tls/certs/fc-pass.crt -fsS https://localhost/healthz
+python3 centos8_forwarding.py
+/opt/fc-pass/bin/fc-pass-update --service fc-pass --check --version v0.20.4
 curl -fsS http://127.0.0.1:8080/healthz
 systemctl is-active fc-pass fc-pass-update.path postgresql-16
 bash install-panel.sh --check | grep '可复用'

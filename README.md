@@ -27,7 +27,7 @@ FC-Pass 是一个可独立部署的网络转发面板。本项目基于 [Nekopas
 
 ## 安装面板
 
-Debian / Ubuntu，amd64 / arm64：
+Debian / Ubuntu / CentOS Linux 8，amd64 / arm64：
 
 ```bash
 wget https://github.com/fastcat920/FC-Pass/releases/latest/download/install-panel.sh -O install-panel.sh && sudo bash install-panel.sh
