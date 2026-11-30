@@ -1,4 +1,4 @@
-param([string]$Version = 'v0.20.4')
+param([string]$Version = 'v0.20.5')
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -or $Version.Contains('..')) { throw 'Invalid version' }
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -14,7 +14,7 @@ $managerText = [IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/fc-passctl.s
 $managerPayload = "write_manager_payload() {`ncat <<'FC_PASS_MANAGER_PAYLOAD'`n" + $managerText.TrimEnd() + "`nFC_PASS_MANAGER_PAYLOAD`n}`n"
 $updaterText = [IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/fc-pass-update.py')).Replace("`r`n", "`n")
 $updaterPayload = "write_updater_payload() {`ncat <<'FC_PASS_UPDATER_PAYLOAD'`n" + $updaterText.TrimEnd() + "`nFC_PASS_UPDATER_PAYLOAD`n}`n"
-$installerText = $installerText.Replace('# PACKAGED_MANAGER', $managerPayload).Replace('# PACKAGED_UPDATER', $updaterPayload).Replace('v0.20.4', $Version)
+$installerText = $installerText.Replace('# PACKAGED_MANAGER', $managerPayload).Replace('# PACKAGED_UPDATER', $updaterPayload).Replace('v0.20.5', $Version)
 [IO.File]::WriteAllText($installerPath, $installerText, $utf8)
 [IO.File]::WriteAllText((Join-Path $assetRoot 'fc-passctl.sh'), $managerText, $utf8)
 [IO.File]::WriteAllText((Join-Path $assetRoot 'fc-pass-update.py'), $updaterText, $utf8)

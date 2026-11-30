@@ -5,6 +5,9 @@ on:
     paths:
       - 'scripts/install-panel.sh'
       - 'scripts/fc-pass-update.py'
+      - 'scripts/fc-passctl.sh'
+      - 'scripts/install-agent.sh'
+      - 'tests/centos8_forwarding.py'
       - 'tests/centos8_install.sh'
       - '.github/workflows/centos8.yml'
 permissions:

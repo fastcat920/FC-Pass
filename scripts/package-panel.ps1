@@ -1,4 +1,4 @@
-param([string]$Version = 'v0.20.4', [string]$DownloadBase = 'https://github.com/fastcat920/FC-Pass/releases/download')
+param([string]$Version = 'v0.20.5', [string]$DownloadBase = 'https://github.com/fastcat920/FC-Pass/releases/download')
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -or $Version.Contains('..')) { throw 'Invalid version' }
 if ($DownloadBase) {
@@ -33,7 +33,7 @@ try {
     $updater = [IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/fc-pass-update.py')).Replace("`r`n", "`n")
     $updaterPayload = "write_updater_payload() {`ncat <<'FC_PASS_UPDATER_PAYLOAD'`n" + $updater.TrimEnd() + "`nFC_PASS_UPDATER_PAYLOAD`n}`n"
     $installer = $installer.Replace('# PACKAGED_MANAGER', $payload).Replace('# PACKAGED_UPDATER', $updaterPayload).Replace("DEFAULT_DOWNLOAD_BASE='https://github.com/fastcat920/FC-Pass/releases/download'", "DEFAULT_DOWNLOAD_BASE='$($DownloadBase.TrimEnd('/'))'")
-    $installer = $installer.Replace('v0.20.4', $Version)
+    $installer = $installer.Replace('v0.20.5', $Version)
     [IO.File]::WriteAllText((Join-Path $assets 'install-panel.sh'), $installer, $utf8)
     $env:GOOS = 'linux'; $env:CGO_ENABLED = '0'
     foreach ($architecture in @('amd64','arm64')) {

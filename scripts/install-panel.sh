@@ -7,7 +7,7 @@ write_manager_payload() { return 1; }
 write_updater_payload() { return 1; }
 # PACKAGED_UPDATER
 DEFAULT_DOWNLOAD_BASE='https://github.com/fastcat920/FC-Pass/releases/download'
-RELEASE_VERSION='v0.20.4'; DOWNLOAD_BASE=$DEFAULT_DOWNLOAD_BASE; PACKAGE_URL=''; PACKAGE=''; SOURCE_DIR=''
+RELEASE_VERSION='v0.20.5'; DOWNLOAD_BASE=$DEFAULT_DOWNLOAD_BASE; PACKAGE_URL=''; PACKAGE=''; SOURCE_DIR=''
 SERVICE='fc-pass'; HOST=''; AGENT_HOST=''; AGENT_PORT=''; HTTP_PORT=8080; GRPC_PORT=9443; DB_PORT=''; PG_VERSION=''
 CHECK=0; PG_SOURCE=system; PG_SOCKET=/var/run/postgresql; ADMIN=admin; SITE=FC-Pass; TLS_MODE=plain; TLS_CERT=''; TLS_KEY=''
 AGENT_INSTALLER='https://github.com/fastcat920/FC-Pass/releases/latest/download/install-agent.sh'; AGENT_RELEASES='https://github.com/fastcat920/FC-Pass/releases/download'; FIREWALL=auto; YES=0; SKIP_DEPS=0; DRY_RUN=0; REINSTALL=0; WORK=''
@@ -31,13 +31,13 @@ FC-Pass 面板一键安装（Debian/Ubuntu 或 CentOS Linux 8，原生 systemd�
   --package-url URL        直接下载 HTTPS 发布包
   --download-base URL      HTTPS 版本下载根地址
   --source-dir PATH        已编译的源码目录（dist/bin + web/dist）
-  --version VERSION        默认 v0.20.4
+  --version VERSION        默认 v0.20.5
   --host HOST              用户/节点能访问的域名或 IP，不含协议
   --http-port PORT         网页 HTTP 端口，默认 8080
   --grpc-port PORT         节点连接端口，默认 9443
   --agent-host HOST        节点连接域名/IP，默认与面板相同
   --agent-port PORT        节点对外端口，默认与节点监听相同；代理模式默认 443
-  --postgres-source NAME   system（系统源）或 pgdg（PostgreSQL 官方源）
+  --postgres-source NAME   Debian/Ubuntu 的 system 或 pgdg；CentOS 新装使用签名 PGDG RPM
   --postgres-version N     选择可用 PostgreSQL 主版本
   --db-port PORT           本机数据库端口，默认使用所选版本的现有集群
   --admin USER             初始管理员，默认 admin；密码随机生成
