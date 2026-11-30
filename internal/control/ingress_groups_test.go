@@ -82,6 +82,63 @@ func TestGroupIngressLifecycle(t *testing.T) {
 	}
 	check(a, true)
 	check(b, true)
+	healthy := create(RuleInput{NodeID: a, Protocol: "tcp", Targets: rule.Targets, Enabled: true})
+	t.Cleanup(func() { exec("DELETE FROM rules WHERE id=$1", healthy) })
+	report := &pb.AgentMessage{InstanceId: instance[a], ProtocolVersion: 34}
+	stream := &StreamServer{Server: f.s}
+	cfg, err := stream.exchange(ctx, f.p, a, report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	problem := fmt.Sprintf("UDP rule %d: listen udp :%d: bind: address already in use", rid, port)
+	assertReport := func(message string, sent int64, wantHealthy, wantGroup string) {
+		t.Helper()
+		report.Error = message
+		if _, err := stream.exchangeReport(ctx, f.p, a, report, "", sent); err != nil {
+			t.Fatal(err)
+		}
+		w := f.request(f.user, "rules", "GET", nil)
+		securityStatus(t, w, 200)
+		var rules []struct {
+			ID      int64
+			Status  string
+			Error   string `json:"sync_error"`
+			Members []struct {
+				ID            int64
+				Status, Error string
+			} `json:"ingress_members"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &rules); err != nil {
+			t.Fatal(err)
+		}
+		var matched int
+		for _, r := range rules {
+			if r.ID == healthy {
+				matched++
+				if r.Status != wantHealthy || r.Error == problem {
+					t.Fatalf("healthy rule: %+v", r)
+				}
+			}
+			if r.ID == rid {
+				for _, m := range r.Members {
+					if m.ID == a {
+						matched++
+						if m.Status != wantGroup || message == problem && m.Error != problem {
+							t.Fatalf("member: %+v", m)
+						}
+					}
+				}
+			}
+		}
+		if matched != 2 {
+			t.Fatalf("missing status rows: %d", matched)
+		}
+	}
+	assertReport(problem, 0, "pending", "failed")
+	assertReport(problem, cfg.Revision, "active", "failed")
+	assertReport("tunnel: unavailable", cfg.Revision, "failed", "failed")
+	report.AppliedRevision = cfg.Revision
+	assertReport("", cfg.Revision, "active", "active")
 	testAuthorize(t, f.p, f.user, c)
 	blocker := create(RuleInput{NodeID: c, ListenPort: port, Protocol: "udp", Targets: rule.Targets, Enabled: true})
 	join(c)

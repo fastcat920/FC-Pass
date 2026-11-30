@@ -200,7 +200,7 @@ func (e *Engine) Apply(c *pb.ControlMessage) error {
 		e.maxConnections.Store(c.Node.MaxConnections)
 		e.configureIPRecovery(c.Node.IpRecovery)
 		e.configureDDNS(c.Node.Ddns)
-		e.configurePublicIP(c.Node.ReportPublicIp && (c.Node.Ddns == nil || !c.Node.Ddns.Enabled))
+		e.configurePublicIP(c.Node.ReportPublicIp)
 	} else {
 		e.configureIPRecovery(nil)
 		e.configureDDNS(nil)

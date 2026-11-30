@@ -7,10 +7,10 @@ import ProbeTrend from './ProbeTrend.vue'
 import {useProbeHistory} from './use-probe-history'
 import type {ProbeSeries} from './probe-chart'
 const props=defineProps<{nodes:ProbeNode[]}>()
-const selection=ref<{id:number;group:number;view:'metrics'|'info'}>()
+const selection=ref<{id:number;group:number}>()
 const selected=computed(()=>props.nodes.find(n=>n.id===selection.value?.id && n.group_id===selection.value?.group))
-const {histories,errors}=useProbeHistory(()=>selected.value && selection.value?.view==='metrics'?[selected.value]:[])
-function openNode(n:ProbeNode,view:'metrics'|'info'){selection.value={id:n.id,group:n.group_id,view}}
+const {histories,errors}=useProbeHistory(()=>selected.value?[selected.value]:[])
+function openNode(n:ProbeNode){selection.value={id:n.id,group:n.group_id}}
 function speed(value:number){return value>=1000?(value/1000).toFixed(2)+' Gbps':value.toFixed(2)+' Mbps'}
 function groupSpeed(nodes:ProbeNode[],key:'tx_mbps'|'rx_mbps'){
  const reporting=nodes.filter(n=>ready(n,'network_ready'))
@@ -49,19 +49,19 @@ function traffic(n:ProbeNode,value?:number){return n.traffic_ready?bytes(Number(
      <thead><tr><th v-for="label in ['地区 / 节点','出口 IP','状态','上行','下行','CPU','RAM','硬盘','运行时长','操作']" :key="label" scope="col">{{label}}</th></tr></thead>
      <tbody><tr v-for="n in g.nodes" :key="n.id" :data-node-id="n.id">
       <th scope="row">{{n.name}}</th>
-      <td><span v-if="n.exit_ipv4">{{n.exit_ipv4}}</span><span v-if="n.exit_ipv6">{{n.exit_ipv6}}</span><span v-if="!n.exit_ipv4 && !n.exit_ipv6">—</span></td>
+      <td class="exit-addresses"><span><small>IPv4</small>{{n.exit_ipv4 || '—'}}</span><span><small>IPv6</small>{{n.exit_ipv6 || '—'}}</span></td>
       <td><span :class="['probe-status',{online:n.online&&n.enabled}]">{{!n.enabled?'维护中':n.online?'在线':'离线'}}</span></td>
       <td>{{ready(n,'network_ready')?speed(n.metrics?.tx_mbps||0):'—'}}</td><td>{{ready(n,'network_ready')?speed(n.metrics?.rx_mbps||0):'—'}}</td>
       <td v-for="m in meters(n)" :key="m.label"><div v-if="m.ready" class="status-meter" :class="{cpu:m.label==='CPU'}"><i :style="{width:m.value+'%'}"></i><b>{{Math.round(m.value)}}%</b></div><template v-else>—</template></td>
       <td>{{n.uptime_ready && Number(n.uptime_seconds)>=86400 ? Math.floor(Number(n.uptime_seconds)/86400)+' 天' : uptime(n).replace(/^0 天 /,'')}}</td>
-      <td><div class="status-actions"><button v-for="a in (['metrics','info'] as const)" :key="a" :aria-label="n.name+(a==='metrics'?'运行监控':'节点详情')" :title="a==='metrics'?'运行监控':'节点详情'" @click="openNode(n,a)"><Icon :name="a==='metrics'?'node':'help'"/></button></div></td>
+      <td><div class="status-actions"><button :aria-label="n.name+'运行监控'" title="运行监控" @click="openNode(n)"><Icon name="node"/></button></div></td>
      </tr></tbody>
     </table>
    </div>
   </section>
-  <el-dialog :model-value="!!selected" :title="(selected?.name||'')+' · '+(selection?.view==='metrics'?'运行监控':'节点详情')" width="min(560px, 94vw)" @close="selection=undefined">
+  <el-dialog :model-value="!!selected" :title="(selected?.name||'')+' · 运行监控'" width="min(560px, 94vw)" @close="selection=undefined">
    <article v-if="selected" class="probe-card" :data-detail-id="selected.id">
-    <div v-if="selection?.view==='metrics'" class="probe-bars">
+    <div class="probe-bars">
      <ProbeMetric :points="histories.get(selected.id)||[]" :error="errors.get(selected.id)" kind="cpu" label="CPU" :value="Number(selected.metrics?.cpu_percent||0)" :ready="ready(selected,'cpu_ready')"/>
      <ProbeMetric :points="histories.get(selected.id)||[]" :error="errors.get(selected.id)" kind="memory" label="内存" :value="percent(selected.metrics?.memory_used,selected.metrics?.memory_total)" :ready="ready(selected,'memory_ready')" :detail="ready(selected,'memory_ready')?bytes(selected.metrics?.memory_used||0)+' / '+bytes(selected.metrics?.memory_total||0):'等待采样'"/>
      <ProbeMetric :points="histories.get(selected.id)||[]" :error="errors.get(selected.id)" kind="disk" label="硬盘" :value="percent(selected.metrics?.disk_used,selected.metrics?.disk_total)" :ready="ready(selected,'disk_ready')" :detail="ready(selected,'disk_ready')?bytes(selected.metrics?.disk_used||0)+' / '+bytes(selected.metrics?.disk_total||0):'等待采样'"/>
@@ -72,7 +72,7 @@ function traffic(n:ProbeNode,value?:number){return n.traffic_ready?bytes(Number(
      <span>今日</span><strong>{{traffic(selected,selected.traffic_today_tx_bytes)}}</strong><strong>{{traffic(selected,selected.traffic_today_rx_bytes)}}</strong>
      <span>近 30 天</span><strong>{{traffic(selected,selected.traffic_30d_tx_bytes)}}</strong><strong>{{traffic(selected,selected.traffic_30d_rx_bytes)}}</strong>
     </div>
-    <div v-if="selection?.view==='metrics'" class="probe-io"><div class="probe-io-heading"><span>主磁盘 I/O</span><small>{{selected.metrics?.disk_device||''}}</small></div><div class="probe-io-legend"><span class="probe-io-read">读 <strong>{{ready(selected,'disk_io_ready')?io(selected.metrics?.disk_read_bytes_per_second):'—'}}</strong></span><span class="probe-io-write">写 <strong>{{ready(selected,'disk_io_ready')?io(selected.metrics?.disk_write_bytes_per_second):'—'}}</strong></span></div><ProbeTrend :points="histories.get(selected.id)||[]" :series="ioSeries" label="io" :error="errors.get(selected.id)"/></div>
+    <div class="probe-io"><div class="probe-io-heading"><span>主磁盘 I/O</span><small>{{selected.metrics?.disk_device||''}}</small></div><div class="probe-io-legend"><span class="probe-io-read">读 <strong>{{ready(selected,'disk_io_ready')?io(selected.metrics?.disk_read_bytes_per_second):'—'}}</strong></span><span class="probe-io-write">写 <strong>{{ready(selected,'disk_io_ready')?io(selected.metrics?.disk_write_bytes_per_second):'—'}}</strong></span></div><ProbeTrend :points="histories.get(selected.id)||[]" :series="ioSeries" label="io" :error="errors.get(selected.id)"/></div>
     <div class="probe-bottom"><div><span>网络连接数</span><strong>{{ready(selected,'connections_ready')?Number(selected.metrics?.tcp_connections||0)+Number(selected.metrics?.udp_sockets||0):'—'}}</strong><small>{{ready(selected,'connections_ready')?`TCP ${selected.metrics?.tcp_connections||0} · UDP ${selected.metrics?.udp_sockets||0}`:'暂无数据'}}</small></div><div><span>服务器负载</span><strong>{{ready(selected,'load_ready')?decimal(selected.metrics?.load1):'—'}}</strong><small>{{ready(selected,'load_ready')?`${decimal(selected.metrics?.load1)} / ${decimal(selected.metrics?.load5)} / ${decimal(selected.metrics?.load15)}`:'暂无数据'}}</small></div></div>
     <dl class="probe-times"><div><dt>已运行</dt><dd>{{uptime(selected)}}</dd></div><div><dt>最后上报</dt><dd>{{stamp(selected.last_report_at)}}</dd></div><div><dt>首次上线</dt><dd>{{stamp(selected.first_connected_at)}}</dd></div></dl>
     <div class="probe-timezone">统计与时间：UTC+8</div>
@@ -94,6 +94,7 @@ function traffic(n:ProbeNode,value?:number){return n.traffic_ready?bytes(Number(
 .status-table thead th{font-size:12px;color:var(--muted);white-space:nowrap}
 .status-table tbody th{max-width:160px;overflow-wrap:anywhere}
 .status-table td{white-space:nowrap}.status-table td:nth-child(2) span{display:block}
+.exit-addresses{text-align:left;font-variant-numeric:tabular-nums}.exit-addresses small{display:inline-block;margin-right:6px;color:var(--muted)}
 .status-meter{position:relative;min-width:65px;background:var(--el-fill-color);border-radius:4px;overflow:hidden;padding:4px}
 .status-meter i{position:absolute;inset:0 auto 0 0;background:var(--el-color-primary-light-5)}
 .status-meter.cpu i{background:var(--el-color-danger-light-5)}

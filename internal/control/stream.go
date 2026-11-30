@@ -58,6 +58,7 @@ func (s *StreamServer) Connect(stream pb.Control_ConnectServer) error {
 	if !locked {
 		return status.Error(codes.AlreadyExists, "node already connected")
 	}
+	var sentRevision int64
 	for {
 		report, e := stream.Recv()
 		if e != nil {
@@ -69,7 +70,7 @@ func (s *StreamServer) Connect(stream pb.Control_ConnectServer) error {
 		if len(report.InstanceId) < 16 || len(report.InstanceId) > 128 || len(report.Usage) > 10000 || len(report.RuleUsage) > 100000 || len(report.RequestUsers) > 10000 {
 			return status.Error(codes.InvalidArgument, "invalid report")
 		}
-		result, e := s.exchangeWithCredential(ctx, conn, node.ID, report, Hash(presentedToken))
+		result, e := s.exchangeReport(ctx, conn, node.ID, report, Hash(presentedToken), sentRevision)
 		if e != nil {
 			return status.Error(codes.FailedPrecondition, publicOperationError(e))
 		}
@@ -85,6 +86,7 @@ func (s *StreamServer) Connect(stream pb.Control_ConnectServer) error {
 		if e = stream.Send(result); e != nil {
 			return e
 		}
+		sentRevision = result.Revision
 	}
 }
 
@@ -96,6 +98,11 @@ func (s *StreamServer) exchange(ctx context.Context, conn interface {
 func (s *StreamServer) exchangeWithCredential(ctx context.Context, conn interface {
 	Begin(context.Context) (pgx.Tx, error)
 }, nodeID int64, r *pb.AgentMessage, expectedHash string) (*pb.ControlMessage, error) {
+	return s.exchangeReport(ctx, conn, nodeID, r, expectedHash, 0)
+}
+func (s *StreamServer) exchangeReport(ctx context.Context, conn interface {
+	Begin(context.Context) (pgx.Tx, error)
+}, nodeID int64, r *pb.AgentMessage, expectedHash string, sentRevision int64) (*pb.ControlMessage, error) {
 	tx, e := conn.Begin(ctx)
 	if e != nil {
 		return nil, e
@@ -143,7 +150,14 @@ func (s *StreamServer) exchangeWithCredential(ctx context.Context, conn interfac
 			return nil, e
 		}
 	}
-	_, e = tx.Exec(ctx, "UPDATE nodes SET instance_id=$2,last_seen=now(),first_connected_at=COALESCE(first_connected_at,now()),applied_revision=$3,sync_error=$4,active_connections=$5,protocol_version=$6,acme_ack=$7 WHERE id=$1", nodeID, r.InstanceId, r.AppliedRevision, truncate(r.Error, 4000), r.ActiveConnections, r.ProtocolVersion, r.AcmeAck)
+	// The next report on this request/response stream follows Apply returning.
+	// On reconnect the first report describes an unknown previous snapshot.
+	scoped := listenerFailures(r.Error)
+	var partialRevision int64
+	if scoped != nil && !r.RestoreState {
+		partialRevision = sentRevision
+	}
+	_, e = tx.Exec(ctx, "UPDATE nodes SET rule_sync_errors=$8,rule_sync_revision=$9,instance_id=$2,last_seen=now(),first_connected_at=COALESCE(first_connected_at,now()),applied_revision=$3,sync_error=$4,active_connections=$5,protocol_version=$6,acme_ack=$7 WHERE id=$1", nodeID, r.InstanceId, r.AppliedRevision, truncate(r.Error, 4000), r.ActiveConnections, r.ProtocolVersion, r.AcmeAck, scoped, partialRevision)
 	if e != nil {
 		return nil, e
 	}
@@ -286,7 +300,7 @@ func (s *StreamServer) exchangeWithCredential(ctx context.Context, conn interfac
 	out.Node.ProxyTrustedCidrs = settings.ProxyTrustedCIDRs
 	out.Node.ProxyNyanpassCompat = settings.ProxyNyanpassCompat
 	out.Node.TargetDenyCidrs = settings.TargetDenyCIDRs
-	out.Node.ReportPublicIp = r.ProtocolVersion >= 18 && settings.Telegram.Enabled && settings.Telegram.Token != "" && len(settings.Telegram.NotificationChatIDs) > 0
+	out.Node.ReportPublicIp = r.ProtocolVersion >= 18
 	if e = tx.QueryRow(ctx, "SELECT udp_idle_timeout_seconds FROM nodes WHERE id=$1", nodeID).Scan(&out.Node.UdpIdleTimeoutSeconds); e != nil {
 		return nil, e
 	}

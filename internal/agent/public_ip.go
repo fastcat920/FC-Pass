@@ -7,8 +7,7 @@ import (
 	"time"
 )
 
-// DDNS already reports observations. Independent discovery is enabled by the
-// controller only for notification-enabled nodes without active DDNS.
+// Status reports measure public egress independently of the addresses selected for DNS records.
 func (e *Engine) configurePublicIP(enabled bool) {
 	if enabled == (e.publicIPCancel != nil) {
 		return
@@ -31,8 +30,10 @@ func (e *Engine) configurePublicIP(enabled bool) {
 		cfg := ddns.DefaultConfig()
 		for ctx.Err() == nil {
 			cycle, finish := context.WithTimeout(ctx, 15*time.Second)
-			v4, _ := client.Address(cycle, cfg.IPv4URL, false)
+			v4Result := make(chan string, 1)
+			go func() { v4, _ := client.Address(cycle, cfg.IPv4URL, false); v4Result <- v4 }()
 			v6, _ := client.Address(cycle, cfg.IPv6URL, true)
+			v4 := <-v4Result
 			finish()
 			e.mu.Lock()
 			if ctx.Err() == nil && !e.closed {

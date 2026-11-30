@@ -14,7 +14,7 @@ const server=http.createServer((req,res)=>{
   browser=await chromium.launch({headless:true,...(process.env.FC_PASS_BROWSER?{executablePath:process.env.FC_PASS_BROWSER}:{})});
   const page=await browser.newPage({viewport:{width:1440,height:1050}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   let cpu=25,historyRequests=0,activeHistory=0,maxHistory=0;
-  const makeNode=()=>({id:6,name:'🇭🇰 香港',exit_ipv4:'192.0.2.17',group_id:1,group_name:'测试节点组',enabled:true,online:true,updated_at:new Date().toISOString(),last_report_at:new Date().toISOString(),first_connected_at:'2026-10-01T00:00:00Z',uptime_seconds:90061,uptime_ready:true,traffic_ready:true,traffic_today_rx_bytes:2*1024**3,traffic_today_tx_bytes:3*1024**3,traffic_30d_rx_bytes:20*1024**3,traffic_30d_tx_bytes:30*1024**3,metrics:{sampled_at:Math.floor(Date.now()/1000),cpu_ready:true,cpu_percent:cpu,memory_ready:true,memory_total:4*1024**3,memory_used:2*1024**3,disk_ready:true,disk_total:50*1024**3,disk_used:25*1024**3,network_ready:true,rx_mbps:12.5,tx_mbps:18.75,disk_io_ready:true,disk_read_bytes_per_second:2e6,disk_write_bytes_per_second:3e9,disk_device:'vda',connections_ready:true,tcp_connections:100,udp_sockets:10,load_ready:true,load1:0.5,load5:0.25,load15:0.1}});
+  const makeNode=()=>({id:6,name:'🇭🇰 香港',exit_ipv4:'192.0.2.17',exit_ipv6:'2001:db8::17',group_id:1,group_name:'测试节点组',enabled:true,online:true,updated_at:new Date().toISOString(),last_report_at:new Date().toISOString(),first_connected_at:'2026-10-01T00:00:00Z',uptime_seconds:90061,uptime_ready:true,traffic_ready:true,traffic_today_rx_bytes:2*1024**3,traffic_today_tx_bytes:3*1024**3,traffic_30d_rx_bytes:20*1024**3,traffic_30d_tx_bytes:30*1024**3,metrics:{sampled_at:Math.floor(Date.now()/1000),cpu_ready:true,cpu_percent:cpu,memory_ready:true,memory_total:4*1024**3,memory_used:2*1024**3,disk_ready:true,disk_total:50*1024**3,disk_used:25*1024**3,network_ready:true,rx_mbps:12.5,tx_mbps:18.75,disk_io_ready:true,disk_read_bytes_per_second:2e6,disk_write_bytes_per_second:3e9,disk_device:'vda',connections_ready:true,tcp_connections:100,udp_sockets:10,load_ready:true,load1:0.5,load5:0.25,load15:0.1}});
   await page.route('**/api/v1/**',async route=>{
    const endpoint=new URL(route.request().url()).pathname;
    if(endpoint.endsWith('/me'))return route.fulfill({json:{id:2,username:'fixture',is_admin:false}});
@@ -35,6 +35,8 @@ const server=http.createServer((req,res)=>{
   await page.goto('http://127.0.0.1:'+server.address().port+'/node_status');
   const row=page.locator('[data-node-id="6"]').first();await row.waitFor();
   assert.equal(await row.getByText('192.0.2.17').isVisible(),true);
+  assert.equal(await row.getByText('2001:db8::17').isVisible(),true);
+  assert.equal(await row.getByRole('button').count(),1);
   assert.match(await page.locator('.status-summary').first().innerText(),/131.25 Mbps/);
   assert.equal(await page.locator('[data-node-id="13"] .status-meter').count(),0);
   await row.getByRole('button',{name:/运行监控/}).click();

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -274,8 +275,14 @@ func TestGroupIngressCombinedProtocol(t *testing.T) {
 	defer engine.Close()
 	port := inboundPort(t)
 	rule := &pb.Rule{Id: 1, UserId: 1, Enabled: true, Protocol: "tcp_udp", ListenHost: "127.0.0.1", ListenPort: port, Targets: []string{tcp.Addr().String()}}
-	if err = engine.Apply(&pb.ControlMessage{Users: []*pb.UserPolicy{{Id: 1, Enabled: true, QuotaUnlimited: true}}, Rules: []*pb.Rule{rule}}); err != nil {
+	// Another service already holds the UDP target's port on this host.
+	blocked := &pb.Rule{Id: 21, UserId: 1, Enabled: true, Protocol: "udp", ListenHost: "127.0.0.1", ListenPort: int32(udp.LocalAddr().(*net.UDPAddr).Port), Targets: rule.Targets}
+	config := &pb.ControlMessage{Revision: 7, Users: []*pb.UserPolicy{{Id: 1, Enabled: true, QuotaUnlimited: true}}, Rules: []*pb.Rule{rule, blocked}}
+	if err = engine.Apply(config); err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(engine.syncError, "UDP rule 21:") {
+		t.Fatalf("expected occupied UDP port: %s", engine.syncError)
 	}
 	for _, network := range []string{"tcp", "udp"} {
 		t.Run(network, func(t *testing.T) {
@@ -294,4 +301,11 @@ func TestGroupIngressCombinedProtocol(t *testing.T) {
 			}
 		})
 	}
+	if err = udp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = engine.Apply(config); err != nil || engine.syncError != "" || engine.revision != 7 {
+		t.Fatalf("retry did not recover: %v %s", err, engine.syncError)
+	}
+
 }

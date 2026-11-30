@@ -390,3 +390,40 @@ func TestPublicIPNotificationWithoutDDNS(t *testing.T) {
 		t.Fatal("non-DDNS notification not sent")
 	}
 }
+
+func TestNodeStatusDualStackWithoutNotifications(t *testing.T) {
+	f := newSecurityFixture(t)
+	ctx := context.Background()
+	var node int64
+	if err := f.p.QueryRow(ctx, "INSERT INTO nodes(name,token_hash) VALUES($1,$2) RETURNING id", Secret(), Secret()).Scan(&node); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.p.Exec(ctx, "DELETE FROM nodes WHERE id=$1", node) })
+	testAuthorize(t, f.p, f.user, node)
+	check := func(v4, v6 string, ts int64) {
+		t.Helper()
+		tx, err := f.p.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		if err = acceptPublicIPReport(ctx, tx, node, &pb.PublicIPStatus{Ipv4: v4, Ipv6: v6, CheckedUnix: ts}, SystemSettings{}); err != nil {
+			t.Fatal(err)
+		}
+		if err = tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		w := f.request(f.user, "node-status", "GET", nil)
+		securityStatus(t, w, 200)
+		var rows []struct {
+			V4 string `json:"exit_ipv4"`
+			V6 string `json:"exit_ipv6"`
+		}
+		if err = json.Unmarshal(w.Body.Bytes(), &rows); err != nil || len(rows) != 1 || rows[0].V4 != v4 || rows[0].V6 != v6 {
+			t.Fatalf("unexpected status %s: %v", w.Body.String(), err)
+		}
+	}
+	check("1.1.1.1", "2606:4700:4700::1111", 100)
+	check("1.1.1.1", "", 101)
+	check("", "2606:4700:4700::1111", 102)
+}

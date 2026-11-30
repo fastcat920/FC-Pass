@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	pb "fc-pass.local/fc-pass/internal/protocol"
 	"fc-pass.local/fc-pass/internal/telegram"
+	"github.com/jackc/pgx/v5"
 	"net/netip"
 	"time"
 )
@@ -81,7 +81,21 @@ func recordNodeIPs(ctx context.Context, tx pgx.Tx, node, generation, checked int
 }
 
 func acceptPublicIPReport(ctx context.Context, tx pgx.Tx, node int64, r *pb.PublicIPStatus, settings SystemSettings) error {
-	if r == nil || !settings.Telegram.Enabled || settings.Telegram.Token == "" || len(settings.Telegram.NotificationChatIDs) == 0 {
+	if r == nil {
+		return nil
+	}
+	if r.CheckedUnix <= 0 || !validReportedIP(r.Ipv4, false) || !validReportedIP(r.Ipv6, true) {
+		return errors.New("公网 IP 上报无效")
+	}
+	// A missing family in the latest observation must clear its previous address.
+	// Agents repeat the same observation on heartbeats; only fresh samples advance received_at.
+	if _, err := tx.Exec(ctx, `INSERT INTO node_exit_addresses(node_id,sampled_unix,ipv4,ipv6)
+ VALUES($1,$2,$3,$4) ON CONFLICT(node_id) DO UPDATE SET sampled_unix=excluded.sampled_unix,
+ received_at=now(),ipv4=excluded.ipv4,ipv6=excluded.ipv6
+ WHERE node_exit_addresses.sampled_unix<>excluded.sampled_unix`, node, r.CheckedUnix, r.Ipv4, r.Ipv6); err != nil {
+		return err
+	}
+	if !settings.Telegram.Enabled || settings.Telegram.Token == "" || len(settings.Telegram.NotificationChatIDs) == 0 {
 		return nil
 	}
 	var enabled bool
@@ -90,9 +104,6 @@ func acceptPublicIPReport(ctx context.Context, tx pgx.Tx, node int64, r *pb.Publ
 	}
 	if enabled {
 		return nil
-	}
-	if r.CheckedUnix <= 0 || !validReportedIP(r.Ipv4, false) || !validReportedIP(r.Ipv6, true) {
-		return errors.New("公网 IP 上报无效")
 	}
 	return recordNodeIPs(ctx, tx, node, 0, r.CheckedUnix, r.Ipv4, r.Ipv6, "off", "", settings)
 }
