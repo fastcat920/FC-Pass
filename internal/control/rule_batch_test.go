@@ -129,6 +129,19 @@ func TestRuleBatchEditPermissionsPartialUpdatesAndRollback(t *testing.T) {
 	if get(a).ListenPort != port || get(a).ProxySend != "off" {
 		t.Fatal("same-node update changed the port or ignored false")
 	}
+	group := testAuthorize(t, f.p, f.user, entry2)
+	t.Cleanup(func() { f.p.Exec(ctx, "DELETE FROM rules WHERE ingress_group_id=$1", group) })
+	ports := []int{get(a).ListenPort, get(b).ListenPort}
+	ids := []int64{a, b}
+	edit(f.user, ids, map[string]any{"ingress_group_id": group, "node_id": entry2}, 400)
+	edit(f.user, ids, map[string]any{"ingress_group_id": group}, 400)
+	edit(f.user, ids, map[string]any{"ingress_group_id": group, "egress_node_id": 0}, 200)
+	for index, id := range ids {
+		r := get(id)
+		if r.NodeID != 0 || r.IngressGroupID != group || r.ListenPort != ports[index] || r.EgressNodeID != 0 {
+			t.Fatalf("unexpected batch ingress for rule %d: %+v", id, r)
+		}
+	}
 }
 
 func TestRuleBatchEditSharedTLSPreservesSNIRouting(t *testing.T) {

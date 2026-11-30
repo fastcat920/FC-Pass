@@ -36,7 +36,7 @@ const rules=[1,2,3,4].map(id=>({id,user_id:2,node_id:10,node_name:'入口一',eg
     else if(api==='profile'||api==='admin/users/2')data=[profile];
     else if(api==='rules'||api==='admin/users/2/rules')data=rules;
     else if(api==='rule-nodes'||api==='admin/users/2/rule-nodes')data=nodes;
-    else if(api.endsWith('rule-egress-groups'))data=[{id:20,name:'出口节点组',strategy:'round_robin',node_ids:[20]}];
+    else if(api.endsWith('rule-egress-groups'))data=[{id:20,name:'出口节点组',ingress_members:[{enabled:true,direct:true}],strategy:'round_robin',node_ids:[20]}];
     else if(api.endsWith('rule-groups')||api.endsWith('tls-inbounds'))data=[];
     else if(api==='site')data={name:'FC-Pass',site_name:'FC-Pass'};
     await route.fulfill({json:data});
@@ -91,6 +91,11 @@ const rules=[1,2,3,4].map(id=>({id,user_id:2,node_id:10,node_name:'入口一',eg
    assert.equal(await dlg.getByTestId('batch-rule-egress').locator('.is-group .ui-icon').count(),1);
    await dlg.getByRole('button',{name:'确定',exact:true}).click();await dlg.waitFor({state:'hidden'});
    assert.deepEqual(calls.at(-1).body,{ids:[1,2],action:'edit',patch:{egress_group_id:20}});
+   await select([0,1]);dlg=await open();
+   await option(dlg,'batch-rule-ingress','服务器分组 · 出口节点组');
+   await option(dlg,'batch-rule-egress','#0 不使用隧道，直接转发');
+   await dlg.getByRole('button',{name:'确定',exact:true}).click();await dlg.waitFor({state:'hidden'});
+   assert.deepEqual(calls.at(-1).body,{ids:[1,2],action:'edit',patch:{ingress_group_id:20,egress_node_id:0}});
    assert.deepEqual(errors,[]);console.log('PASS browser batch edit, zero/false, clear/omit, polling, pause, mixed UDP, shared TLS; managed='+managed);
    await context.close();
   }

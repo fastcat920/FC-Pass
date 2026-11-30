@@ -17,6 +17,19 @@ const form=reactive<RuleBatchPatch>({})
 const advanced=ref<string[]>([])
 watch(()=>props.modelValue,open=>{if(open){for(const key of Object.keys(form) as (keyof RuleBatchPatch)[])delete form[key];advanced.value=[]}})
 function clearField(key:keyof RuleBatchPatch){delete form[key]}
+const selectedIngress=computed({
+ get:()=>form.ingress_group_id ? -form.ingress_group_id : form.node_id,
+ set:(value:number|undefined)=>{
+  delete form.node_id
+  delete form.ingress_group_id
+  if(value && value<0)form.ingress_group_id=-value
+  else if(value)form.node_id=value
+ }
+})
+function groupAvailable(group:RuleEgressGroup){
+ return props.rules.every(r=>group.ingress_members?.some(m=>m.enabled && m.direct &&
+  (r.protocol==='udp'||!m.tls_only) && ((r.protocol||'tcp')==='tcp'||!m.deny_udp)))
+}
 const hasSharedTLS=computed(()=>props.rules.some(r=>!!r.tls_inbound_id))
 const hasUDP=computed(()=>props.rules.some(r=>r.protocol==='udp'||r.protocol==='tcp_udp'))
 const ingressNodes=computed(()=>props.nodes.filter(n=>n.ingress_enabled))
@@ -27,14 +40,15 @@ const exitNodes=computed(()=>props.nodes.filter(n=>n.tunnel_exit_enabled&&
  ingressIDs.value.every(id=>id!==n.id&&n.allowed_ingress_ids.includes(id))&&
  (!n.tunnel_protocol.endsWith('_udp')||props.rules.every(r=>r.protocol==='udp'))))
 
-const exitChoices=computed(()=>{if(!props.rules.length)return [];const choices=egressChoices(props.nodes,props.egressGroups||[],ingressIDs.value[0]||0,hasUDP.value?'udp':'tcp');return choices.filter(o=>props.rules.every(r=>egressChoices(props.nodes,props.egressGroups||[],form.node_id??r.node_id,r.protocol||'tcp').some(v=>v.value===o.value)))})
+const exitChoices=computed(()=>{if(!props.rules.length)return [];if(form.ingress_group_id)return [{value:'node:0',name:'#0 不使用隧道，直接转发',kind:'direct' as const}];const choices=egressChoices(props.nodes,props.egressGroups||[],ingressIDs.value[0]||0,hasUDP.value?'udp':'tcp');return choices.filter(o=>props.rules.every(r=>egressChoices(props.nodes,props.egressGroups||[],form.node_id??r.node_id,r.protocol||'tcp').some(v=>v.value===o.value)))})
 const selectedEgress=computed({get:()=>form.egress_node_id==null&&form.egress_group_id==null?undefined:egressValue(form.egress_node_id,form.egress_group_id),set:(v:string|undefined)=>{delete form.egress_node_id;delete form.egress_group_id;if(v){const x=splitEgress(v);if(x.egress_group_id)form.egress_group_id=x.egress_group_id;else form.egress_node_id=x.egress_node_id}}})
 watch(exitChoices,()=>{if(selectedEgress.value&&!exitChoices.value.some(o=>o.value===selectedEgress.value))selectedEgress.value=undefined})
 function submit(){
  if(props.busy)return
+ if(form.ingress_group_id && props.rules.some(r=>r.egress_node_id||r.egress_group_id) && form.egress_node_id!==0){ElMessage.warning('分组入口仅支持直转，请在出口选择直接转发');return}
  if(form.node_id&&ingressNodes.value.some(n=>n.id===form.node_id&&!udpIngressAllowed(n))){ElMessage.warning('所选入口禁止创建新的 UDP 入站规则');return}
  const patch:RuleBatchPatch={}
- for(const key of ['node_id','egress_node_id','egress_group_id','balance','proxy_accept_enabled','proxy_send_enabled'] as const){
+ for(const key of ['node_id','ingress_group_id','egress_node_id','egress_group_id','balance','proxy_accept_enabled','proxy_send_enabled'] as const){
   const value=form[key]
   if(value!==undefined&&value!==null&&value!=='')Object.assign(patch,{[key]:value})
  }
@@ -48,10 +62,11 @@ function submit(){
   <p class="subtle">留空保持原值。保存后由节点同步生效，受影响的现有连接可能断开。</p>
   <el-form label-position="top" :disabled="busy" @submit.prevent="submit">
    <el-form-item label="入口（留空不更新）">
-    <el-select v-model="form.node_id" clearable @clear="clearField('node_id')" placeholder="保持原入口" :disabled="hasSharedTLS" data-testid="batch-rule-ingress">
+    <el-select v-model="selectedIngress" clearable @clear="selectedIngress=undefined" placeholder="保持原入口" :disabled="hasSharedTLS" data-testid="batch-rule-ingress">
+     <el-option v-for="g in egressGroups" :key="-g.id" :label="'服务器分组 · '+g.name" :value="-g.id" :disabled="!groupAvailable(g)"/>
      <el-option v-for="n in ingressNodes" :key="n.id" :label="n.name+(!udpIngressAllowed(n)?'（禁止新增 UDP 入站）':'')" :value="n.id" :disabled="!udpIngressAllowed(n)"/>
     </el-select>
-    <span class="field-tip">{{hasSharedTLS?'共享 TLS 规则切换入口时，请逐条选择新节点的共享 TLS 入口。':'更换入口会重新分配监听端口；选择原入口时保留端口。'}}</span>
+    <span class="field-tip">{{hasSharedTLS?'共享 TLS 规则切换入口时，请逐条选择新节点的共享 TLS 入口。':'切换到分组时保留各规则原端口，遇到冲突整批取消。切换到其他单节点时重新分配端口。'}}</span>
    </el-form-item>
    <el-form-item label="出口（留空不更新）">
     <EgressSelect v-model="selectedEgress" :options="exitChoices" clearable @clear="selectedEgress=undefined" placeholder="保持原出口" data-testid="batch-rule-egress"/>

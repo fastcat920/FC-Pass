@@ -5,6 +5,7 @@ import "errors"
 // Only explicitly supplied fields are changed; false and egress zero are values.
 // Ownership, quotas, targets, SNI and listener settings cannot be patched here.
 type RuleBatchPatch struct {
+	IngressGroupID     *int64  `json:"ingress_group_id,omitempty"`
 	NodeID             *int64  `json:"node_id,omitempty"`
 	EgressGroupID      *int64  `json:"egress_group_id,omitempty"`
 	EgressNodeID       *int64  `json:"egress_node_id,omitempty"`
@@ -14,8 +15,11 @@ type RuleBatchPatch struct {
 }
 
 func (p *RuleBatchPatch) validate() error {
-	if p == nil || p.NodeID == nil && p.EgressNodeID == nil && p.EgressGroupID == nil && p.Balance == nil && p.ProxyAcceptEnabled == nil && p.ProxySendEnabled == nil {
+	if p == nil || p.IngressGroupID == nil && p.NodeID == nil && p.EgressNodeID == nil && p.EgressGroupID == nil && p.Balance == nil && p.ProxyAcceptEnabled == nil && p.ProxySendEnabled == nil {
 		return errors.New("请选择至少一个需要更新的字段")
+	}
+	if p.IngressGroupID != nil && (*p.IngressGroupID <= 0 || p.NodeID != nil) {
+		return errors.New("请选择一个有效的入口节点或服务器分组")
 	}
 	if p.NodeID != nil && *p.NodeID <= 0 || p.EgressNodeID != nil && *p.EgressNodeID < 0 || p.EgressGroupID != nil && *p.EgressGroupID < 0 || p.EgressGroupID != nil && p.EgressNodeID != nil && *p.EgressGroupID != 0 && *p.EgressNodeID != 0 {
 		return errors.New("入口或出口节点无效")
@@ -27,6 +31,14 @@ func (p *RuleBatchPatch) validate() error {
 }
 
 func (p *RuleBatchPatch) apply(in *RuleInput) error {
+	if p.IngressGroupID != nil {
+		if in.TLSInboundID != 0 {
+			return errors.New("共享 TLS 规则不能切换至分组入口")
+		}
+		in.NodeID = 0
+		in.IngressGroupID = *p.IngressGroupID
+		// Preserve published entry ports when expanding a rule across a group.
+	}
 	if p.NodeID != nil && *p.NodeID != in.NodeID {
 		if in.TLSInboundID != 0 {
 			return errors.New("共享 TLS 规则切换入口时，请逐条编辑并选择新节点的共享 TLS 入口")
