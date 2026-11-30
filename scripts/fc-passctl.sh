@@ -54,6 +54,10 @@ reset_password() {
  [[ "$service_user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { fail '服务运行账户不正确。'; return 1; }
  binary="/opt/$SERVICE/bin/fc-pass"
  [[ -x "$binary" ]] || { fail '面板程序不存在。'; return 1; }
+ if [[ -f /etc/centos-release ]]; then
+  "/opt/$SERVICE/bin/fc-pass-update" --service "$SERVICE" --run-panel -mode reset-admin -admin-name "$username"
+  return
+ fi
  systemd-run --quiet --wait --pipe --collect -p "User=$service_user" -p "EnvironmentFile=$CONFIG" -- "$binary" -mode reset-admin -admin-name "$username"
 }
 config_ready() {

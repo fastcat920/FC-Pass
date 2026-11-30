@@ -497,7 +497,10 @@ install -d -m 755 /usr/local/bin
 install -m 755 "$WORK/fc-passctl" /usr/local/bin/fc-passctl
 install -m 755 "$WORK/fc-pass-update" "$BASE/bin/fc-pass-update"
 "$BASE/bin/fc-pass-update" --service "$SERVICE" --setup-panel
-run_panel() { systemd-run --quiet --wait --pipe --collect -p "User=$SERVICE" -p "EnvironmentFile=$CONFIG/control.env" -- "$BASE/bin/fc-pass" "$@"; }
+run_panel() {
+ if [[ "$PLATFORM" == el8 ]]; then "$BASE/bin/fc-pass-update" --service "$SERVICE" --run-panel "$@"
+ else systemd-run --quiet --wait --pipe --collect -p "User=$SERVICE" -p "EnvironmentFile=$CONFIG/control.env" -- "$BASE/bin/fc-pass" "$@"; fi
+}
 run_panel -mode migrate
 run_panel -mode init-settings < "$WORK/settings.json"
 admins=$(postgres_run psql -p "$DB_PORT" -d "$SERVICE" -XAtqc "SELECT count(*) FROM users WHERE is_admin")

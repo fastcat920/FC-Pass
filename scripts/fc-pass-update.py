@@ -10,6 +10,7 @@ import platform
 import pwd
 import re
 import shutil
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -81,6 +82,33 @@ def latest():
 
 def run(args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
+
+
+def run_panel_command(service, arguments):
+    """Run a database command as the panel user on systemd 239 (no D-Bus FD passing)."""
+    if service.startswith('fc-pass-agent') or len(arguments) < 2 or arguments[0] != '-mode':
+        raise ValueError('Expected a panel database command')
+    if arguments[1] not in {'migrate', 'bootstrap', 'init-settings', 'reset-admin'}:
+        raise ValueError('Unsupported panel command')
+    account = pwd.getpwnam(service)
+    config = pathlib.Path('/etc') / service / 'control.env'
+    # These commands need only the DSN. Parse the data without evaluating shell code.
+    dsn = ''
+    for line in config.read_text().splitlines():
+        if line.startswith('FC_PASS_DATABASE_URL='):
+            values = shlex.split(line.partition('=')[2])
+            if len(values) != 1:
+                raise ValueError('Invalid database URL setting')
+            dsn = values[0]
+    if not dsn or account.pw_uid == 0:
+        raise ValueError('Invalid service account or missing database URL')
+    def drop_privileges():
+        os.initgroups(account.pw_name, account.pw_gid)
+        os.setgid(account.pw_gid)
+        os.setuid(account.pw_uid)
+    binary = '/opt/' + service + '/bin/fc-pass'
+    run([binary, *arguments], cwd='/', env={'FC_PASS_DATABASE_URL': dsn, 'PATH': '/usr/bin:/bin'},
+        preexec_fn=drop_privileges)
 
 
 def current(binary, agent):
@@ -262,7 +290,10 @@ def update(service, version):
                 installed = True
                 migration_attempted = True
                 # systemd reads EnvironmentFile directly; no sourcing or credential output.
-                run(['systemd-run', '--quiet', '--wait', '--pipe', '--collect', '-p', 'User=' + user, '-p', 'EnvironmentFile=' + config, '--', str(binary), '-mode', 'migrate'])
+                if pathlib.Path('/etc/centos-release').is_file():
+                    run_panel_command(service, ['-mode', 'migrate'])
+                else:
+                    run(['systemd-run', '--quiet', '--wait', '--pipe', '--collect', '-p', 'User=' + user, '-p', 'EnvironmentFile=' + config, '--', str(binary), '-mode', 'migrate'])
                 migration_succeeded = True
             else:
                 os.replace(replacement, binary)
@@ -306,10 +337,14 @@ def main():
     p.add_argument('--version', default='latest')
     p.add_argument('--check', action='store_true')
     p.add_argument('--request', action='store_true')
+    p.add_argument('--run-panel', nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     p.add_argument('--setup-panel', action='store_true', help=argparse.SUPPRESS)
     args = p.parse_args()
     if not SERVICE.fullmatch(args.service) or os.geteuid() != 0:
         p.error('Run as root with a valid FC-Pass service')
+    if args.run_panel is not None:
+        run_panel_command(args.service, args.run_panel)
+        return 0
     if args.setup_panel:
         setup_panel_update(args.service)
         return 0
