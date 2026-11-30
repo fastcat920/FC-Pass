@@ -1,0 +1,28 @@
+[Unit]
+Description=FC-Pass TCP forwarding agent
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/fc-pass/agent.env
+
+[Service]
+Type=simple
+User=fc-pass-agent
+Group=fc-pass-agent
+EnvironmentFile=/etc/fc-pass/agent.env
+ExecStart=/opt/fc-pass/bin/fc-pass-agent -state /var/lib/fc-pass-agent/state.db
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+StateDirectory=fc-pass-agent
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

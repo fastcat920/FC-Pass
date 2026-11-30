@@ -1,0 +1,25 @@
+[Unit]
+Description=FC-Pass control panel
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fc-pass
+Group=fc-pass
+StateDirectory=fc-pass
+Environment=FC_PASS_PANEL_UPDATE_DIR=/var/lib/fc-pass
+EnvironmentFile=/etc/fc-pass/control.env
+ExecStart=/opt/fc-pass/bin/fc-pass -web /opt/fc-pass/web -grpc 127.0.0.1:9443
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
