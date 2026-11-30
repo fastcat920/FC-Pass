@@ -31,6 +31,7 @@ func (p *RuleBatchPatch) apply(in *RuleInput) error {
 		if in.TLSInboundID != 0 {
 			return errors.New("共享 TLS 规则切换入口时，请逐条编辑并选择新节点的共享 TLS 入口")
 		}
+		in.IngressGroupID = 0
 		in.NodeID = *p.NodeID
 		in.ListenPort = 0 // Follow the existing batch ingress-switch allocation policy.
 	}

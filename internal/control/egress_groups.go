@@ -54,7 +54,11 @@ func (v *nodeGroupInput) normalize() error {
 // Only expose groups explicitly assigned to the account, without credentials.
 func (s *Server) ruleEgressGroups(w http.ResponseWriter, r *http.Request) {
 	u := ruleActor(r)
-	rows, err := s.Pool.Query(r.Context(), `SELECT g.id,g.name,g.strategy,COALESCE((SELECT array_agg(m.node_id ORDER BY m.node_id) FROM node_group_members m JOIN user_nodes un ON un.node_id=m.node_id AND un.user_id=$1 JOIN nodes n ON n.id=m.node_id AND n.tunnel_exit_enabled WHERE m.group_id=g.id AND m.role<>'disabled'),'{}') AS node_ids FROM node_groups g JOIN user_node_groups ug ON ug.group_id=g.id AND ug.user_id=$1 WHERE g.enabled ORDER BY g.sort_order,g.id`, u.ID)
+	rows, err := s.Pool.Query(r.Context(), `SELECT g.id,g.name,g.strategy,COALESCE((SELECT array_agg(m.node_id ORDER BY m.node_id) FROM node_group_members m JOIN user_nodes un ON un.node_id=m.node_id AND un.user_id=$1 JOIN nodes n ON n.id=m.node_id AND n.tunnel_exit_enabled WHERE m.group_id=g.id AND m.role<>'disabled'),'{}') AS node_ids,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name',n.name,'enabled',n.enabled AND m.role<>'disabled',
+ 'direct',n.ingress_enabled AND n.allow_direct,'deny_udp',n.deny_udp_ingress_creation,'tls_only',n.tls_inbound_only) ORDER BY n.id)
+ FROM node_group_members m JOIN nodes n ON n.id=m.node_id WHERE m.group_id=g.id),'[]') AS ingress_members
+ FROM node_groups g JOIN user_node_groups ug ON ug.group_id=g.id AND ug.user_id=$1 WHERE g.enabled ORDER BY g.sort_order,g.id`, u.ID)
 	s.sendRows(w, rows, err)
 }
 

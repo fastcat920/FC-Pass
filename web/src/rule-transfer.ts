@@ -52,6 +52,7 @@ export function parseRuleImport(text: string): RuleImport {
 export function prepareRuleImport(data: RuleImport, destination: ImportDestination): RuleInput[] {
   if (data.format === 'fc-pass') {
     const rules = data.rules.flatMap(r => {
+      if (r.ingress_group_id) return [{...r,user_id:destination.userID,targets:[...r.targets]}]
       if (r.protocol === 'tcp_udp' && !r.listen_port) throw new Error('旧合并规则请填写共同监听端口')
       const protocols: ('tcp' | 'udp')[] = r.protocol === 'tcp_udp' ? ['tcp', 'udp'] : [r.protocol || 'tcp']
       return protocols.map(protocol => ({ ...r, protocol, user_id: destination.userID, targets: [...r.targets] }))

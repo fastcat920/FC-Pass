@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	pb "fc-pass.local/fc-pass/internal/protocol"
 	"fc-pass.local/fc-pass/internal/store"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestRuleTrafficReportBatchesAndRetries(t *testing.T) {
@@ -91,8 +92,20 @@ func TestRuleTrafficUpgradeAndDiskReclamation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(p.Close)
-	if err = store.Migrate(ctx, p); err != nil {
-		t.Fatal(err)
+	// Build the historical fixture at its actual schema version, so future
+	// migrations can be exercised without partially reversing the current schema.
+	for version := 1; version <= 41; version++ {
+		file := fmt.Sprintf("../store/migration%03d.sql", version)
+		if version == 1 {
+			file = "../store/schema.sql"
+		}
+		script, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = p.Exec(ctx, string(script)); err != nil {
+			t.Fatal(file, err)
+		}
 	}
 	exec := func(sql string) {
 		t.Helper()
@@ -100,12 +113,7 @@ func TestRuleTrafficUpgradeAndDiskReclamation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Restore the schema-41 tables in this isolated schema and seed both histories.
-	exec(`DROP VIEW rule_traffic_chart;
- DROP TABLE rule_traffic_retirement,rule_traffic_minute;
- ALTER TABLE rule_events_legacy RENAME TO rule_events;
- DELETE FROM schema_version WHERE version=42;
- CREATE TABLE usage_events(id bigserial PRIMARY KEY,node_id bigint NOT NULL,user_id bigint NOT NULL,traffic_bytes bigint NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
+	exec(`CREATE TABLE usage_events(id bigserial PRIMARY KEY,node_id bigint NOT NULL,user_id bigint NOT NULL,traffic_bytes bigint NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
  INSERT INTO usage_events(node_id,user_id,traffic_bytes) VALUES(1,1,50);
  INSERT INTO rule_events(node_id,rule_id,user_id,traffic_bytes,created_at) VALUES(1,1,1,40,now()-interval '1 hour');
  INSERT INTO rule_events(node_id,rule_id,user_id,traffic_bytes,created_at)

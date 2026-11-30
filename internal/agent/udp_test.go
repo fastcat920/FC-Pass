@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"io"
 	"net"
 	"path/filepath"
 	"sync/atomic"
@@ -239,5 +240,58 @@ func TestUDPAllowanceNeverSplitsDatagram(t *testing.T) {
 	}
 	if err = a.takeDatagram(0); err == nil {
 		t.Fatal("exhausted user can continue zero-length packets")
+	}
+}
+
+// Group ingress distributes the same rule ID and port to each member. The
+// combined protocol must run both transports under that one rule counter.
+func TestGroupIngressCombinedProtocol(t *testing.T) {
+	tcp := policyEcho(t)
+	udp, err := net.ListenPacket("udp", tcp.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, addr, err := udp.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			udp.WriteTo(buf[:n], addr)
+		}
+	}()
+	state, err := OpenState(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	engine, err := NewEngine(state, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	port := inboundPort(t)
+	rule := &pb.Rule{Id: 1, UserId: 1, Enabled: true, Protocol: "tcp_udp", ListenHost: "127.0.0.1", ListenPort: port, Targets: []string{tcp.Addr().String()}}
+	if err = engine.Apply(&pb.ControlMessage{Users: []*pb.UserPolicy{{Id: 1, Enabled: true, QuotaUnlimited: true}}, Rules: []*pb.Rule{rule}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, network := range []string{"tcp", "udp"} {
+		t.Run(network, func(t *testing.T) {
+			c, err := net.DialTimeout(network, net.JoinHostPort(rule.ListenHost, fmtPort(int(port))), time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			c.SetDeadline(time.Now().Add(3 * time.Second))
+			if _, err = c.Write([]byte("ok")); err != nil {
+				t.Fatal(err)
+			}
+			var reply [2]byte
+			if _, err = io.ReadFull(c, reply[:]); err != nil || string(reply[:]) != "ok" {
+				t.Fatalf("echo=%q error=%v", reply, err)
+			}
+		})
 	}
 }
