@@ -27,10 +27,11 @@ const rules=[1,2,3,4].map(id=>({id,user_id:2,node_id:10,node_name:'入口一',eg
  const browser=await chromium.launch({headless:true,...(process.env.FC_PASS_BROWSER?{executablePath:process.env.FC_PASS_BROWSER}:{})});
  try{
   for(const managed of [false,true]){
-   const context=await browser.newContext({viewport:{width:1440,height:1000}});const page=await context.newPage();const calls=[],errors=[];
+   const context=await browser.newContext({viewport:{width:1440,height:1000}});const page=await context.newPage();const calls=[],imports=[],errors=[];
    page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));
    await page.route('**/api/v1/**',async route=>{
     const url=new URL(route.request().url());const api=url.pathname.slice('/api/v1/'.length);
+    if(route.request().method()==='POST'&&api.endsWith('rules/import')){imports.push({path:api,body:route.request().postDataJSON()});return route.fulfill({json:{ids:[5]}})}
     if(route.request().method()==='POST'&&api.endsWith('rules/batch')){calls.push({path:api,body:route.request().postDataJSON()});return route.fulfill({json:{ok:true,count:2}})}
     let data={};if(api==='me')data={id:managed?1:2,username:managed?'admin':'fixture@example.test',is_admin:managed};
     else if(api==='profile'||api==='admin/users/2')data=[profile];
@@ -96,6 +97,14 @@ const rules=[1,2,3,4].map(id=>({id,user_id:2,node_id:10,node_name:'入口一',eg
    await option(dlg,'batch-rule-egress','#0 不使用隧道，直接转发');
    await dlg.getByRole('button',{name:'确定',exact:true}).click();await dlg.waitFor({state:'hidden'});
    assert.deepEqual(calls.at(-1).body,{ids:[1,2],action:'edit',patch:{ingress_group_id:20,egress_node_id:0}});
+   await page.getByRole('button',{name:'批量导入',exact:true}).click();
+   const importer=page.getByRole('dialog',{name:'批量导入规则',exact:true});
+   await selectField(importer,'入口','服务器分组 · 出口节点组');
+   await importer.locator('textarea').fill(JSON.stringify({dest:['example.com:443'],listen_port:9122,name:'test'}));
+   await importer.getByRole('button',{name:'导入',exact:true}).click();await importer.waitFor({state:'hidden'});
+   assert.equal(imports.at(-1).path,managed?'admin/users/2/rules/import':'rules/import');
+   const imported=imports.at(-1).body.rules[0];
+   assert.deepEqual([imported.node_id,imported.ingress_group_id,imported.egress_node_id,imported.listen_port],[0,20,0,9122]);
    assert.deepEqual(errors,[]);console.log('PASS browser batch edit, zero/false, clear/omit, polling, pause, mixed UDP, shared TLS; managed='+managed);
    await context.close();
   }

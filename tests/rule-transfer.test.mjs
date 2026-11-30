@@ -102,3 +102,11 @@ test('SNI passthrough rules require full backup and survive native import', () =
   assert.deepEqual(imported.sni_names,['app.example.com'])
   assert.deepEqual(imported.origin_tls,rule.origin_tls)
 })
+
+test('nyanpass batch can target one server group with direct forwarding', () => {
+  const data = parseRuleImport(JSON.stringify([example, {...example, listen_port:9123}]))
+  const group = {...destination, nodeID:0, ingressGroupID:9, egressNodeID:0}
+  const rows = prepareRuleImport(data, group)
+  assert.deepEqual(rows.map(r=>[r.node_id,r.ingress_group_id,r.egress_node_id,r.listen_port]), [[0,9,0,9122],[0,9,0,9123]])
+  assert.throws(()=>prepareRuleImport(data,{...group,egressNodeID:12}),/直转/)
+})
