@@ -61,6 +61,8 @@ sudo fc-passctl agent configure    # 节点连接配置
 sudo fc-passctl panel reset-password # 重置管理员密码
 ```
 
+推送到 `main` 后，GitHub Actions 自动递增补丁版本号、构建安装包并发布。测试通过且 GitHub Release 显示为 Latest 后，在面板服务器执行 `sudo fc-passctl panel update`。
+
 节点也可在后台「节点管理」更新。老版本节点需先重新执行一次新版安装命令，以安装更新服务。更新保留配置及状态，服务重启会中断现有连接。
 ## 文档
 
