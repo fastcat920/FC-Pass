@@ -602,14 +602,15 @@ func (s *Server) deleteNodeGroup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-// This user-facing endpoint deliberately excludes addresses, configuration, tokens and sync errors.
+// Expose reported egress IPs only for nodes in the current user’s assigned groups.
 func (s *Server) nodeStatus(w http.ResponseWriter, r *http.Request) {
 	u := current(r)
-	rows, e := s.Pool.Query(r.Context(), `SELECT g.id AS group_id,g.name AS group_name,n.id,n.name,n.enabled,COALESCE(n.last_seen>now()-interval '12 seconds',false) AS online,
+	rows, e := s.Pool.Query(r.Context(), `SELECT g.id AS group_id,g.name AS group_name,n.id,n.name,n.enabled,ips.ipv4 AS exit_ipv4,ips.ipv6 AS exit_ipv6,COALESCE(n.last_seen>now()-interval '12 seconds',false) AS online,
  CASE WHEN n.probe_received_at>now()-make_interval(secs=>GREATEST(n.probe_interval_seconds*3,15)) THEN n.probe ELSE NULL END AS metrics,n.probe_received_at AS updated_at,`+probeNodeColumns+`
  FROM user_entitlements u JOIN plans p ON p.id=u.plan_id AND p.enabled
   JOIN user_node_groups pg ON pg.user_id=u.id JOIN node_groups g ON g.id=pg.group_id AND g.enabled
  JOIN node_group_members m ON m.group_id=g.id JOIN nodes n ON n.id=m.node_id
+ LEFT JOIN node_ip_state ips ON ips.node_id=n.id
  `+probeNodeJoins+` WHERE u.id=$1 AND u.enabled AND (u.expires_at IS NULL OR u.expires_at>now()) ORDER BY g.sort_order,g.id,n.id`, u.ID)
 	s.sendRows(w, rows, e)
 }
