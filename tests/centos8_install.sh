@@ -77,12 +77,12 @@ python3 centos8_forwarding.py
 /opt/fc-pass/bin/fc-pass-update --service fc-pass --check --version v0.20.4
 curl -fsS http://127.0.0.1:8080/healthz
 systemctl is-active fc-pass fc-pass-update.path postgresql-16
-printf 'admin\n' | fc-passctl panel reset-password >/root/fc-pass-reset-test.log
+printf 'admin\n' | /usr/local/bin/fc-passctl panel reset-password >/root/fc-pass-reset-test.log
 grep -q '新的管理员密码' /root/fc-pass-reset-test.log
 bash install-panel.sh --check | grep '可复用'
 # Second FC-Pass instance must reuse the running PostgreSQL service.
 install_panel --service-name fc-pass-panel-test --http-port 18080 --grpc-port 19443 --skip-dependencies
-sudo -u postgres /usr/pgsql-16/bin/psql -At -d fc-pass -c 'select count(*) from users' | grep -x 1
+sudo -u postgres /usr/pgsql-16/bin/psql -At -d fc-pass -c 'select count(*) from users where is_admin' | grep -x 1
 systemctl restart fc-pass-panel-test
 curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:18080/healthz
 GUEST

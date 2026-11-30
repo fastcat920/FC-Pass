@@ -66,4 +66,6 @@ sudo bash install-panel.sh --reinstall
 
 全新安装默认选用 PostgreSQL 16 和端口 5432。安装器为本次 DNF 事务使用 CentOS 8.5.2111 归档与 PGDG RPM 源并校验软件包签名。复用已有本机 PostgreSQL 14+ 时，要求标准 PostgreSQL systemd 服务、可用的本机 peer 认证和管理客户端。可用 `--db-port` 和 `--db-socket` 指定运行实例。已有数据目录但服务已停止时，先启动对应 PostgreSQL 服务再执行安装。依赖已齐备的机器可用 `--skip-dependencies` 跳过 DNF。
 
+CentOS 上使用 `sudo /usr/local/bin/fc-passctl` 打开服务菜单。若 Nginx 在 SELinux Enforcing 下反代得到 502，而面板本机健康检查正常，检查 AVC 日志。确认是 HTTP 服务出站连接被策略拒绝时，可由管理员执行 `sudo setsebool -P httpd_can_network_connect on`，该策略允许本机 HTTP 服务进程发起网络连接。
+
 CentOS Linux 8 已于 2021 年底停止维护。归档软件包不提供新的系统安全更新。新版安装器的适配范围为 CentOS Linux 8；其他 RHEL 系发行版需分别验证。
