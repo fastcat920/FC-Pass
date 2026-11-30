@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Native service updates from fastcat920/FC-Pass GitHub Releases."""
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -35,10 +36,13 @@ def download(url, target, limit=120 * 1024 * 1024):
     if shutil.which('curl'):
         # Match the installer download path: retry transient GitHub/CDN stalls,
         # bound each attempt, and keep redirects restricted to HTTPS.
+        # CentOS 8 ships curl 7.61, before --retry-all-errors was added.
+        help_text = subprocess.run(['curl', '--help', 'all'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+        retry_flags = ['--retry-all-errors'] if b'--retry-all-errors' in help_text else []
         run(['curl', '--fail', '--silent', '--show-error', '--location',
              '--proto', '=https', '--proto-redir', '=https', '--http1.1',
              '--connect-timeout', '15', '--max-time', '120', '--retry', '2',
-             '--retry-all-errors', '--max-filesize', str(limit),
+             *retry_flags, '--max-filesize', str(limit),
              '--output', str(target), '--url', url], stderr=subprocess.DEVNULL)
         if not target.is_file() or target.stat().st_size > limit:
             raise ValueError('Download exceeds size limit')
@@ -80,7 +84,7 @@ def run(args, **kwargs):
 
 
 def current(binary, agent):
-    output = subprocess.check_output([str(binary), '-version'], text=True, timeout=15).strip().split()
+    output = subprocess.check_output([str(binary), '-version'], universal_newlines=True, timeout=15).strip().split()
     if len(output) != 3 or output[0] != ('fc-pass-agent' if agent else 'fc-pass'):
         raise ValueError('Invalid service binary')
     return output[1]
@@ -102,7 +106,7 @@ def read_request(path):
 
 
 def write_result(directory, service, request, state, error=''):
-    account = service if service.startswith('fc-pass-agent') else subprocess.check_output(['systemctl', 'show', service, '-p', 'User', '--value'], text=True).strip()
+    account = service if service.startswith('fc-pass-agent') else subprocess.check_output(['systemctl', 'show', service, '-p', 'User', '--value'], universal_newlines=True).strip()
     owner = pwd.getpwnam(account)
     fd, name = tempfile.mkstemp(prefix='.update-result-', dir=directory)
     try:
@@ -114,7 +118,8 @@ def write_result(directory, service, request, state, error=''):
         os.chmod(name, 0o600)
         os.replace(name, directory / 'update-result.json')
     finally:
-        pathlib.Path(name).unlink(missing_ok=True)
+        with contextlib.suppress(FileNotFoundError):
+            pathlib.Path(name).unlink()
 
 
 def extract_panel(package, stage):
@@ -148,7 +153,7 @@ def setup_panel_update(service):
     if base.resolve() != base or directory.resolve() != directory:
         raise ValueError('Invalid installation directory')
     run(['systemctl', 'daemon-reload'])
-    account = subprocess.check_output(['systemctl', 'show', service, '-p', 'User', '--value'], text=True).strip()
+    account = subprocess.check_output(['systemctl', 'show', service, '-p', 'User', '--value'], universal_newlines=True).strip()
     if not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}', account):
         raise ValueError('Invalid service user')
     owner = pwd.getpwnam(account)
@@ -241,7 +246,7 @@ def update(service, version):
         try:
             if not agent:
                 config = '/etc/fc-pass/control.env' if service == 'fc-pass' else '/etc/' + service + '/control.env'
-                user = subprocess.check_output(['systemctl', 'show', service, '-p', 'User', '--value'], text=True).strip()
+                user = subprocess.check_output(['systemctl', 'show', service, '-p', 'User', '--value'], universal_newlines=True).strip()
                 if not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}', user):
                     raise ValueError('Invalid service user')
                 # Keep the compatible binary and a recovery marker outside temporary
@@ -265,7 +270,10 @@ def update(service, version):
             if not agent:
                 # Never perform fallible asset/helper copies before installing
                 # the executable compatible with the migrated database.
-                shutil.copytree(stage / 'web', base / 'web', dirs_exist_ok=True)
+                if sys.version_info >= (3, 8):
+                    shutil.copytree(stage / 'web', base / 'web', dirs_exist_ok=True)
+                else:
+                    run(['cp', '-a', str(stage / 'web') + '/.', str(base / 'web')])
                 for name in ['fc-passctl', 'fc-pass-update']:
                     source = stage / 'bin' / name
                     if source.is_file():
@@ -287,7 +295,8 @@ def update(service, version):
                 run(['systemctl', 'start', service])
             raise
         if not agent:
-            pending.unlink(missing_ok=True)
+            with contextlib.suppress(FileNotFoundError):
+                pending.unlink()
         print('Update complete:', version, flush=True)
 
 

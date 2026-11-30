@@ -13,7 +13,7 @@ class UpdaterTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as temp:
    target=pathlib.Path(temp)/'package'
    def complete(args,**kwargs):target.write_bytes(b'fixture-package')
-   with patch.object(updater.shutil,'which',return_value='/usr/bin/curl'),patch.object(updater,'run',side_effect=complete) as run:
+   with patch.object(updater.shutil,'which',return_value='/usr/bin/curl'),patch.object(updater.subprocess,'run',return_value=types.SimpleNamespace(stdout=b'--retry-all-errors')),patch.object(updater,'run',side_effect=complete) as run:
     updater.download('https://github.com/example/fixture',target)
     args=run.call_args.args[0]
     self.assertIn('--retry-all-errors',args)

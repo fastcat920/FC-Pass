@@ -59,3 +59,11 @@ sudo bash install-panel.sh --reinstall
 **此操作会删除所选 PostgreSQL 实例中该服务的全部面板数据，包括用户、余额、订单、套餐、节点和规则，并重新生成管理员密码。** 执行前自行备份。交互时输入服务名确认；加 `--yes` 会直接执行，不再确认。
 
 只处理 `--service-name` 指定的面板，默认 `fc-pass`；同机节点端的配置与状态保留。原节点密钥会随面板数据库清空，节点需在新面板重新添加并配置密钥。
+
+## CentOS Linux 8 原生部署
+
+下载新版 `install-panel.sh` 后先执行 `sudo bash install-panel.sh --check`。这会显示端口、已安装的依赖和 PostgreSQL 探测结果。执行 `sudo bash install-panel.sh --host pass.example.com` 开始安装，请换成实际域名。已有网站通过 Nginx 反向代理到面板的 HTTP 端口。
+
+全新安装默认选用 PostgreSQL 16 和端口 5432。安装器为本次 DNF 事务使用 CentOS 8.5.2111 归档与 PGDG RPM 源并校验软件包签名。复用已有本机 PostgreSQL 14+ 时，要求标准 PostgreSQL systemd 服务、可用的本机 peer 认证和管理客户端。可用 `--db-port` 和 `--db-socket` 指定运行实例。已有数据目录但服务已停止时，先启动对应 PostgreSQL 服务再执行安装。依赖已齐备的机器可用 `--skip-dependencies` 跳过 DNF。
+
+CentOS Linux 8 已于 2021 年底停止维护。归档软件包不提供新的系统安全更新。新版安装器的适配范围为 CentOS Linux 8；其他 RHEL 系发行版需分别验证。

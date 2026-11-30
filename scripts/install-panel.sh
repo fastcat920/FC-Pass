@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Native Debian/Ubuntu installation. Web stays HTTP; TLS is for Agent control only.
+# Native systemd installation. Web stays HTTP; TLS is for Agent control only.
 set -Eeuo pipefail
 umask 077
 write_manager_payload() { return 1; }
@@ -9,14 +9,19 @@ write_updater_payload() { return 1; }
 DEFAULT_DOWNLOAD_BASE='https://github.com/fastcat920/FC-Pass/releases/download'
 RELEASE_VERSION='v0.20.4'; DOWNLOAD_BASE=$DEFAULT_DOWNLOAD_BASE; PACKAGE_URL=''; PACKAGE=''; SOURCE_DIR=''
 SERVICE='fc-pass'; HOST=''; AGENT_HOST=''; AGENT_PORT=''; HTTP_PORT=8080; GRPC_PORT=9443; DB_PORT=''; PG_VERSION=''
-PG_SOURCE=system; ADMIN=admin; SITE=FC-Pass; TLS_MODE=plain; TLS_CERT=''; TLS_KEY=''
+CHECK=0; PG_SOURCE=system; PG_SOCKET=/var/run/postgresql; ADMIN=admin; SITE=FC-Pass; TLS_MODE=plain; TLS_CERT=''; TLS_KEY=''
 AGENT_INSTALLER='https://github.com/fastcat920/FC-Pass/releases/latest/download/install-agent.sh'; AGENT_RELEASES='https://github.com/fastcat920/FC-Pass/releases/download'; FIREWALL=auto; YES=0; SKIP_DEPS=0; DRY_RUN=0; REINSTALL=0; WORK=''
 die() { printf '[fc-pass] %s\n' "$*" >&2; exit 1; }
 log() { printf '[fc-pass] %s\n' "$*"; }
-postgres_run() { (cd / && runuser -u postgres -- "$@"); }
+postgres_run() {
+ local exe=$1
+ shift
+ if [[ -n "${PG_BIN:-}" && "$exe" != /* ]]; then exe="$PG_BIN/$exe"; fi
+ (cd / && runuser -u postgres -- "$exe" "$@")
+}
 usage() {
  cat <<'HELP'
-FC-Pass 面板一键安装（Debian/Ubuntu，原生 systemd，以 root 执行）
+FC-Pass 面板一键安装（Debian/Ubuntu 或 CentOS Linux 8，原生 systemd，以 root 执行）
 
   bash install-panel.sh                           交互式安装
   bash install-panel.sh --package /path/panel.tar.gz
@@ -47,6 +52,8 @@ FC-Pass 面板一键安装（Debian/Ubuntu，原生 systemd，以 root 执行）
   --reinstall              清空该服务的面板数据库并全新安装，忽略已有 control.env
   --yes                    使用参数和默认值，不询问
   --skip-dependencies      已具备依赖时跳过软件包安装
+  --check                  只读检查系统、监听端口和本机 PostgreSQL 条件
+  --db-socket PATH         CentOS 本机 PostgreSQL socket 目录
   --dry-run                只验证参数，不下载或修改机器
   -h, --help               显示帮助
 
@@ -84,6 +91,8 @@ while (($#)); do
   --yes) YES=1; shift;;
   --reinstall) REINSTALL=1; shift;;
   --skip-dependencies) SKIP_DEPS=1; shift;;
+  --check) CHECK=1; shift;;
+  --db-socket) value "$@"; PG_SOCKET=$2; shift 2;;
   --dry-run) DRY_RUN=1; shift;;
   *) die "未知参数：$1";;
  esac
@@ -102,10 +111,88 @@ port_ok "$HTTP_PORT" && port_ok "$GRPC_PORT" || die '端口须为 1–65535'
 [[ "$TLS_MODE" == plain || "$TLS_MODE" == existing || "$TLS_MODE" == proxy ]] || die '节点 TLS 模式不正确'
 [[ "$FIREWALL" == auto || "$FIREWALL" == skip ]] || die '防火墙模式不正确'
 if ((DRY_RUN)); then log "计划：linux/$ARCH，服务 $SERVICE，网页 $HTTP_PORT，节点 $GRPC_PORT，数据库 $PG_SOURCE/${PG_VERSION:-默认}，版本 $RELEASE_VERSION，清空重装 $REINSTALL"; exit 0; fi
-[[ $(id -u) -eq 0 ]] || die '请以 root 执行'
 [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null || die '需要正在运行的 systemd'
 . /etc/os-release
-[[ "$ID" == debian || "$ID" == ubuntu ]] || die '当前安装器支持 Debian / Ubuntu'
+PLATFORM=deb
+case "$ID" in
+ debian|ubuntu) ;;
+ centos) [[ "${VERSION_ID%%.*}" == 8 && "$NAME" == 'CentOS Linux' ]] || die '此安装器仅适配 CentOS Linux 8'; PLATFORM=el8;;
+ *) die '当前安装器支持 Debian / Ubuntu / CentOS Linux 8';;
+esac
+[[ "$PG_SOCKET" =~ ^/[a-zA-Z0-9/_-]+$ ]] || die '数据库 socket 目录必须为绝对路径'
+[[ "$PLATFORM" == el8 || "$PG_SOCKET" == /var/run/postgresql ]] || die '--db-socket 仅用于 CentOS RPM 实例'
+# Use only transaction-scoped repositories. Do not replace the host's repo files
+# or disable its PostgreSQL module, signature checks or SELinux.
+el8_dnf() {
+ local version=$1 arch vault pgdg
+ shift
+ arch=$(uname -m)
+ vault="https://archive.kernel.org/centos-vault/8.5.2111"
+ pgdg="https://download.postgresql.org/pub/repos/yum"
+ local opts=(--disablerepo='*')
+ local component
+ for component in BaseOS AppStream PowerTools; do
+  opts+=(--repofrompath="fc-$component,$vault/$component/$arch/os"
+         --setopt="fc-$component.gpgcheck=1" --setopt="fc-$component.gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-centosofficial")
+ done
+ for component in "$version" common; do
+  opts+=(--repofrompath="fc-pg-$component,$pgdg/$component/redhat/rhel-8-$arch"
+         --setopt="fc-pg-$component.module_hotfixes=1" --setopt="fc-pg-$component.gpgcheck=1"
+         --setopt="fc-pg-$component.gpgkey=$pgdg/keys/PGDG-RPM-GPG-KEY-RHEL")
+ done
+ dnf "${opts[@]}" "$@"
+}
+if [[ "$PLATFORM" == el8 ]]; then
+ command -v dnf >/dev/null || die '缺少 dnf'
+ DB_PORT=${DB_PORT:-5432}
+ # A live local server takes precedence over installing a second instance.
+ live_major=''
+ if [[ -S "$PG_SOCKET/.s.PGSQL.$DB_PORT" ]]; then
+  for client in /usr/bin/psql /usr/pgsql-*/bin/psql; do
+   [[ -x "$client" ]] || continue
+   number=$(postgres_run "$client" -XAtw -h "$PG_SOCKET" -p "$DB_PORT" -d postgres -c 'SHOW server_version_num') || continue
+   live_major=$((number / 10000)); break
+  done
+  [[ -n "$live_major" ]] || die '已有数据库 socket，但无法以 postgres 身份查询版本'
+  [[ -z "$PG_VERSION" || "$PG_VERSION" == "$live_major" ]] || die '现有数据库主版本与 --postgres-version 不符'
+ fi
+ PG_VERSION=${PG_VERSION:-${live_major:-16}}
+ ((10#$PG_VERSION >= 14)) || die '需要 PostgreSQL 14 或更新版本，请选择其他实例'
+ PG_BIN="/usr/pgsql-$PG_VERSION/bin"
+ PG_UNIT="postgresql-$PG_VERSION.service"
+ if [[ -n "$live_major" ]]; then
+  # Verify service ownership against the listening postmaster, not just its name.
+  pid=$(head -1 "$PG_SOCKET/.s.PGSQL.$DB_PORT.lock")
+  for unit in "$PG_UNIT" postgresql.service; do
+   if [[ "$(systemctl show "$unit" -p MainPID --value)" == "$pid" && "$pid" =~ ^[1-9][0-9]*$ ]]; then PG_UNIT=$unit; break; fi
+  done
+  [[ "$(systemctl show "$PG_UNIT" -p MainPID --value)" == "$pid" ]] || die '数据库未由受支持的 PostgreSQL systemd 服务管理'
+  [[ -x "$PG_BIN/psql" ]] || PG_BIN=/usr/bin
+ else
+  if command -v ss >/dev/null && [[ -n "$(ss -H -lnt "sport = :$DB_PORT")" ]]; then die "端口 $DB_PORT 已被占用，请指定运行实例的 --db-socket 和 --db-port"; fi
+  [[ "$DB_PORT" == 5432 && "$PG_SOCKET" == /var/run/postgresql ]] || die '自定义数据库端口或 socket 需要先启动对应实例'
+  [[ ! -e "/var/lib/pgsql/$PG_VERSION/data/PG_VERSION" ]] || die "已有停止的数据库，请先启动 $PG_UNIT 再复用"
+ fi
+fi
+if ((CHECK)); then
+ log "系统：$PRETTY_NAME；架构：$ARCH；systemd：$(systemctl --version | head -1)"
+ for cmd in python3 curl openssl; do command -v "$cmd" || log "待安装：$cmd"; done
+ command -v ss >/dev/null && ss -lnt "sport = :$HTTP_PORT or sport = :$GRPC_PORT or sport = :${DB_PORT:-5432}"
+ if [[ "$PLATFORM" == el8 ]]; then
+  if [[ -n "$live_major" ]]; then log "可复用：$PG_UNIT，socket $PG_SOCKET，端口 $DB_PORT"
+  else log "需要 PostgreSQL $PG_VERSION RPM；正式安装时由 DNF 验证依赖和签名"
+   if command -v curl >/dev/null && [[ ! -x "$PG_BIN/postgres" ]]; then
+    for url in "https://archive.kernel.org/centos-vault/8.5.2111/BaseOS/$(uname -m)/os" "https://archive.kernel.org/centos-vault/8.5.2111/AppStream/$(uname -m)/os" "https://archive.kernel.org/centos-vault/8.5.2111/PowerTools/$(uname -m)/os" "https://download.postgresql.org/pub/repos/yum/$PG_VERSION/redhat/rhel-8-$(uname -m)" "https://download.postgresql.org/pub/repos/yum/common/redhat/rhel-8-$(uname -m)"; do
+     curl -fsSL --max-time 20 "$url/repodata/repomd.xml" -o /dev/null || die "软件源不可达：$url"
+    done
+    log 'RPM 仓库元数据可达'
+   fi
+   [[ -f /etc/pki/rpm-gpg/RPM-GPG-KEY-centosofficial ]] || die '缺少 CentOS 官方 RPM 密钥'
+  fi
+ else command -v pg_lsclusters >/dev/null && pg_lsclusters || log '安装时准备 PostgreSQL'; fi
+ exit 0
+fi
+[[ $(id -u) -eq 0 ]] || die '请以 root 执行'
 BASE="/opt/$SERVICE"; CONFIG="/etc/$SERVICE"; [[ "$SERVICE" != fc-pass ]] || CONFIG=/etc/fc-pass
 UNIT="/etc/systemd/system/$SERVICE.service"
 ((REINSTALL)) || [[ ! -e "$CONFIG/control.env" && ! -L "$CONFIG/control.env" ]] || die '此服务已有配置，请使用 fc-passctl 管理或按升级方式更新，安装器不会覆盖它'
@@ -132,7 +219,7 @@ prompt HTTP_PORT '面板 HTTP 端口' "$HTTP_PORT"
 prompt GRPC_PORT '节点控制端口' "$GRPC_PORT"
 prompt ADMIN '管理员账号' "$ADMIN"
 prompt SITE '站点名称' "$SITE"
-prompt PG_SOURCE '数据库来源（system 系统源 / pgdg 官方源）' "$PG_SOURCE"
+if [[ "$PLATFORM" == deb ]]; then prompt PG_SOURCE '数据库来源（system 系统源 / pgdg 官方源）' "$PG_SOURCE"; fi
 prompt TLS_MODE '节点连接（plain 测试明文 / existing 公共证书 / proxy 已有 TLS 代理）' "$TLS_MODE"
 AGENT_HOST=${AGENT_HOST:-$HOST}
 if [[ "$TLS_MODE" == proxy ]]; then
@@ -149,10 +236,20 @@ port_ok "$AGENT_PORT" || die '节点对外端口不正确'
 [[ "$TLS_MODE" == plain || "$TLS_MODE" == existing || "$TLS_MODE" == proxy ]] || die '节点连接方式不正确'
 export DEBIAN_FRONTEND=noninteractive
 if ((!SKIP_DEPS)); then
- apt-get update
- apt-get install -y curl ca-certificates python3 openssl postgresql-common
+ if [[ "$PLATFORM" == deb ]]; then
+  apt-get update
+  apt-get install -y curl ca-certificates python3 openssl postgresql-common
+ else
+  packages=()
+  for pkg in curl ca-certificates python3 openssl; do rpm -q "$pkg" >/dev/null || packages+=("$pkg"); done
+  [[ -n "$live_major" || -x "$PG_BIN/postgres" ]] || packages+=("postgresql$PG_VERSION-server")
+  if ((${#packages[@]})); then el8_dnf "$PG_VERSION" -y install "${packages[@]}"; fi
+ fi
 fi
-for cmd in curl python3 openssl pg_lsclusters pg_createcluster systemd-run; do command -v "$cmd" >/dev/null || die "缺少依赖：$cmd"; done
+db_tools=()
+if [[ "$PLATFORM" == deb ]]; then db_tools=(pg_lsclusters pg_createcluster)
+else export PATH="$PG_BIN:$PATH" PGHOST="$PG_SOCKET"; db_tools=(psql createuser createdb dropdb); fi
+for cmd in curl python3 openssl "${db_tools[@]}" systemd-run; do command -v "$cmd" >/dev/null || die "缺少依赖：$cmd"; done
 python3 - "$HOST" "$AGENT_HOST" "$ADMIN" "$SITE" <<'PY'
 import ipaddress,re,sys
 host,agent,admin,site=sys.argv[1:]
@@ -252,6 +349,16 @@ for raw,base in [(installer,False),(releases,True)]:
 authority='['+host+']' if ':' in host else host
 print(json.dumps(dict(site_name=site,panel_url='http://'+authority+':'+http,agent_host=agent,agent_port=int(grpc),agent_transport='plain' if transport=='plain' else 'tls',installer_url=installer,release_base_url=releases,agent_version='latest',install_token_minutes=30)))
 PY
+if [[ "$PLATFORM" == el8 ]]; then
+ if [[ -z "$live_major" ]]; then
+  [[ -x "$PG_BIN/postgresql-$PG_VERSION-setup" ]] || die '缺少 PGDG 的数据库初始化工具'
+  [[ ! -e "/var/lib/pgsql/$PG_VERSION/data/PG_VERSION" ]] || die '数据目录已初始化，请先启动实例'
+  "$PG_BIN/postgresql-$PG_VERSION-setup" initdb
+  systemctl enable --now "$PG_UNIT"
+ fi
+ actual=$(postgres_run psql -XAtw -d postgres -p "$DB_PORT" -c 'SHOW server_version_num')
+ [[ "$actual" =~ ^[0-9]+$ ]] && ((actual / 10000 == 10#$PG_VERSION)) || die '数据库版本核验失败'
+else
 if [[ "$PG_SOURCE" == pgdg && $SKIP_DEPS == 0 ]]; then
  [[ "$VERSION_CODENAME" =~ ^[a-z]+$ ]] || die '系统发行代号不正确'
  # PostgreSQL official repository instructions: https://www.postgresql.org/download/linux/debian/
@@ -288,6 +395,8 @@ else
 fi
 systemctl enable postgresql >/dev/null
 systemctl enable "postgresql@$PG_VERSION-$cluster" >/dev/null
+ PG_UNIT="postgresql@$PG_VERSION-$cluster.service"
+fi
 existing=$(postgres_run psql -p "$DB_PORT" -XAtqc "SELECT count(*) FROM pg_database WHERE datname='$SERVICE'")
 id "$SERVICE" >/dev/null 2>&1 || useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin "$SERVICE"
 role=$(postgres_run psql -p "$DB_PORT" -XAtqc "SELECT count(*) FROM pg_roles WHERE rolname='$SERVICE'")
@@ -333,10 +442,10 @@ cp -r "$WORK/release/web/." "$BASE/web/"
 # Installation is private by default; published web files must be readable by the service.
 find "$BASE/web" -type d -exec chmod 755 {} +
 find "$BASE/web" -type f -exec chmod 644 {} +
-python3 - "$SERVICE" "$DB_PORT" "$WORK/control.env" <<'PY'
+python3 - "$SERVICE" "$DB_PORT" "$PG_SOCKET" "$WORK/control.env" <<'PY'
 import pathlib,sys,urllib.parse
-name,port,path=sys.argv[1:]
-dsn='postgres://'+urllib.parse.quote(name,safe='')+'@/'+urllib.parse.quote(name,safe='')+'?host=/var/run/postgresql&port='+port+'&sslmode=disable'
+name,port,socket,path=sys.argv[1:]
+dsn='postgres://'+urllib.parse.quote(name,safe='')+'@/'+urllib.parse.quote(name,safe='')+'?host='+socket+'&port='+port+'&sslmode=disable'
 pathlib.Path(path).write_text('FC_PASS_DATABASE_URL='+dsn+'\nFC_PASS_TRUSTED_PROXIES=127.0.0.0/8,::1/128\n')
 PY
 GRPC_BIND=0.0.0.0
@@ -351,9 +460,9 @@ install -m 600 "$WORK/control.env" "$CONFIG/control.env"
 cat > "$WORK/panel.service" <<UNIT
 [Unit]
 Description=FC-Pass control panel
-After=network-online.target postgresql@$PG_VERSION-$cluster.service
+After=network-online.target $PG_UNIT
 Wants=network-online.target
-Requires=postgresql@$PG_VERSION-$cluster.service
+Requires=$PG_UNIT
 [Service]
 Type=simple
 User=$SERVICE
