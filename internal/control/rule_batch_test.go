@@ -76,6 +76,15 @@ func TestRuleBatchEditPermissionsPartialUpdatesAndRollback(t *testing.T) {
 		t.Helper()
 		securityStatus(t, f.request(actor, "rules/batch", "POST", map[string]any{"ids": ids, "action": "edit", "patch": patch}), expected)
 	}
+	edit(f.user, []int64{b, a}, map[string]any{"protocol": "udp"}, 400)
+	if get(b).Protocol != "tcp" {
+		t.Fatal("port conflict partially changed protocols")
+	}
+	edit(f.user, []int64{b}, map[string]any{"protocol": "udp"}, 200)
+	if row := get(b); row.Protocol != "udp" || row.ListenPort != 24102 {
+		t.Fatal("protocol change did not preserve port")
+	}
+	edit(f.user, []int64{b}, map[string]any{"protocol": "tcp"}, 200)
 	beforeA, beforeB := get(a), get(b)
 	edit(f.user, []int64{a, b}, map[string]any{"balance": "round_robin", "proxy_accept_enabled": false, "egress_node_id": 0}, 200)
 	afterA, afterB := get(a), get(b)
@@ -185,5 +194,22 @@ func TestRuleBatchEditSharedTLSPreservesSNIRouting(t *testing.T) {
 	}
 	if shared != inbound.ID || port != 0 || string(sni) != "[\"a.example.test\"]" || balance != "round_robin" {
 		t.Fatal("batch changed shared TLS identity or failed atomic validation")
+	}
+}
+
+func TestRuleBatchProtocol(t *testing.T) {
+	protocol := "udp"
+	p := RuleBatchPatch{Protocol: &protocol}
+	in := RuleInput{Protocol: "tcp", ListenPort: 12345, ProxyAccept: "auto", ProxySend: "v2"}
+	if p.validate() != nil || p.apply(&in) != nil || in.Protocol != "udp" || in.ListenPort != 12345 || in.ProxyAccept != "off" || in.ProxySend != "off" {
+		t.Fatal("invalid UDP switch")
+	}
+	if p.apply(&RuleInput{TLSInboundID: 1}) == nil {
+		t.Fatal("allowed UDP with shared TLS")
+	}
+	for _, protocol = range []string{"", "http"} {
+		if p.validate() == nil {
+			t.Fatal("accepted invalid protocol")
+		}
 	}
 }

@@ -32,7 +32,8 @@ const exportDialog = ref(false), exportFormat = ref('nyanpass'), exportRows = re
 const egressGroups=ref<RuleEgressGroup[]>([])
 const selectedEgress=computed({get:()=>egressValue(form.egress_node_id,form.egress_group_id),set:(v:string)=>Object.assign(form,splitEgress(v))})
 const exitChoices=computed(()=>egressChoices(authorizedNodes.value,egressGroups.value,form.node_id,form.protocol||'tcp'))
-const importExitChoices=computed(()=>egressChoices(importAuthorizedNodes.value,egressGroups.value,importNodeID.value,'tcp'))
+const importProtocol = ref<'tcp'|'udp'>()
+const importExitChoices=computed(()=>egressChoices(importAuthorizedNodes.value,egressGroups.value,importNodeID.value,importProtocol.value||'tcp'))
 const importIngressGroupID = ref(0), importNodeID = ref(0), importEgressID = ref(0), importEgressGroupID=ref(0), importGroupID = ref(0), importRandomPorts = ref(false)
 const importPreview = computed(() => {
   try { return { data: parseRuleImport(importText.value), error: '' } } catch (error) { return { data: null, error: (error as Error).message } }
@@ -40,13 +41,17 @@ const importPreview = computed(() => {
 const importAuthorizedNodes = computed(() => props.nodes.filter(n => policy.value?.node_ids.includes(n.id)))
 const importIngressNodes = computed(() => importAuthorizedNodes.value.filter(n => n.ingress_enabled))
 const importIngress = computed(() => importIngressNodes.value.find(n => n.id === importNodeID.value))
-const importIngressGroups = computed(() => egressGroups.value.filter(g => g.ingress_members?.some(m => m.enabled && m.direct && !m.tls_only)))
+const importIngressGroups = computed(() => egressGroups.value.filter(g => g.ingress_members?.some(m => m.enabled && m.direct && (importProtocol.value==='udp' ? !m.deny_udp : !m.tls_only))))
 const importGroupAvailable = computed(() => importIngressGroups.value.some(g => g.id === importIngressGroupID.value))
 const importExitNodes = computed(() => importAuthorizedNodes.value.filter(n => n.id !== importNodeID.value && n.tunnel_exit_enabled && n.allowed_ingress_ids.includes(importNodeID.value)))
 const importEgress=computed({get:()=>egressValue(importEgressID.value,importEgressGroupID.value),set:(v:string)=>{const x=splitEgress(v);importEgressID.value=x.egress_node_id;importEgressGroupID.value=x.egress_group_id}})
 function selectImportIngress(id: number) { importNodeID.value = Math.max(0,id); importIngressGroupID.value = Math.max(0,-id); importEgress.value=importExitChoices.value[0]?.value||'node:0' }
+watch(importProtocol,()=>{
+  if(importIngressGroupID.value && !importGroupAvailable.value || importProtocol.value==='udp' && importIngress.value?.deny_udp_ingress_creation) selectImportIngress(0)
+  else if(importNodeID.value && !importExitChoices.value.some(o=>o.value===importEgress.value)) selectImportIngress(importNodeID.value)
+})
 function showImport() {
-  if (!importIngress.value && !importGroupAvailable.value) selectImportIngress(importIngressNodes.value[0]?.id || -(importIngressGroups.value[0]?.id || 0))
+  if (!importIngress.value && !importGroupAvailable.value) selectImportIngress(importIngressNodes.value.find(n=>importProtocol.value!=='udp'||!n.deny_udp_ingress_creation)?.id || -(importIngressGroups.value[0]?.id || 0))
   if (!ownGroups.value.some(g => g.id === importGroupID.value)) importGroupID.value = 0
   importDialog.value = true
 }
@@ -127,8 +132,8 @@ async function fileImport(event: Event) { const file = (event.target as HTMLInpu
 async function doImport() { await action(async () => {
   const data = parseRuleImport(importText.value)
   if(data.format==='nyanpass'&&!importGroupAvailable.value&&(!importIngress.value||!importExitChoices.value.some(o=>o.value===importEgress.value)))throw new Error('请选择可用的入口和出口')
-  const rows = prepareRuleImport(data, { userID: actorID.value, nodeID: importNodeID.value, ingressGroupID: importIngressGroupID.value, egressNodeID: importEgressID.value, egressGroupID:importEgressGroupID.value, groupID: importGroupID.value, trustedCIDRs: [], randomPorts: importRandomPorts.value })
-  await api('rules/import', 'POST', { rules: rows }); importDialog.value = false; await refresh(); ElMessage.success('批量导入成功')
+  const rows = prepareRuleImport(data, { protocol: importProtocol.value, userID: actorID.value, nodeID: importNodeID.value, ingressGroupID: importIngressGroupID.value, egressNodeID: importEgressID.value, egressGroupID:importEgressGroupID.value, groupID: importGroupID.value, trustedCIDRs: [], randomPorts: importRandomPorts.value })
+  await api('rules/import', 'POST', { rules: rows }); importDialog.value = false; importProtocol.value=undefined; importText.value=''; await refresh(); ElMessage.success('批量导入成功')
 }) }
 const stats = ref<{ time: string; bytes: number }[]>([]), statTitle = ref('最近 24 小时流量')
 const statTotal = computed(() => stats.value.reduce((n, x) => n + Number(x.bytes), 0))
@@ -157,11 +162,18 @@ async function showStats(r?: Rule) { await action(async () => { stats.value = aw
   <el-dialog v-model="importDialog" title="批量导入规则" width="620px">
     <p class="subtle">支持 nyanpass 逐行 JSON 和 FC-Pass 完整备份。最多 500 条；失败时整批回滚。</p>
     <el-form label-position="top">
+      <el-form-item label="协议">
+        <el-select v-model="importProtocol" clearable :placeholder="importPreview.data?.format==='fc-pass'?'沿用备份协议':'TCP（默认）'" data-testid="import-rule-protocol">
+          <el-option label="TCP" value="tcp"/>
+          <el-option label="UDP" value="udp"/>
+        </el-select>
+        <span v-if="importProtocol==='udp'" class="field-tip">全部按 UDP 导入，并关闭 Proxy Protocol 接收和发送。</span>
+      </el-form-item>
       <el-form-item label="入口">
         <span v-if="importPreview.data?.format === 'fc-pass'">使用备份中每条规则的入口</span>
         <el-select v-else :model-value="importIngressGroupID ? -importIngressGroupID : importNodeID || undefined" @update:model-value="selectImportIngress" placeholder="请选择服务器或分组">
           <el-option v-for="g in importIngressGroups" :key="-g.id" :label="'服务器分组 · '+g.name" :value="-g.id"/>
-          <el-option v-for="n in importIngressNodes" :key="n.id" :label="n.name" :value="n.id"/>
+          <el-option v-for="n in importIngressNodes" :disabled="importProtocol==='udp' && n.deny_udp_ingress_creation" :key="n.id" :label="n.name" :value="n.id"/>
         </el-select>
       </el-form-item>
     </el-form>
@@ -169,7 +181,6 @@ async function showStats(r?: Rule) { await action(async () => { stats.value = aw
     <el-input v-model="importText" type="textarea" :rows="8" placeholder='{"dest":["example.com:443"],"listen_port":9122,"name":"示例","proxy_protocol":3}' class="import-text" />
     <p v-if="importPreview.data" class="subtle">已识别 {{ importPreview.data.format === 'nyanpass' ? 'nyanpass' : 'FC-Pass' }} 格式，共 {{ importPreview.data.rules.length }} 条。</p>
     <p v-else-if="importText.trim()" class="field-tip">{{ importPreview.error }}</p>
-    <p v-if="importPreview.data?.format === 'nyanpass' && importPreview.data.rules.some(r => r.proxy_protocol === 2)" class="field-tip">发送 v2 TCP+UDP 将按 v2 TCP 导入，该导入格式未提供转发类型，仍按 TCP 导入；UDP 请使用 FC-Pass 完整备份。</p>
     <el-form v-if="importPreview.data?.format === 'nyanpass'" label-position="top">
 
       <el-form-item label="出口"><span v-if="importIngressGroupID">直接转发</span><EgressSelect v-else v-model="importEgress" :options="importExitChoices" :disabled="!importNodeID"/></el-form-item>

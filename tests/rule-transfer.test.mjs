@@ -110,3 +110,15 @@ test('nyanpass batch can target one server group with direct forwarding', () => 
   assert.deepEqual(rows.map(r=>[r.node_id,r.ingress_group_id,r.egress_node_id,r.listen_port]), [[0,9,0,9122],[0,9,0,9123]])
   assert.throws(()=>prepareRuleImport(data,{...group,egressNodeID:12}),/直转/)
 })
+
+test('protocol overrides preserve ports and prevent UDP with Proxy Protocol or TLS', () => {
+  const data = parseRuleImport(JSON.stringify({...example, accept_proxy_protocol: 1}))
+  const [tcp] = prepareRuleImport(data, destination)
+  assert.equal(tcp.protocol, 'tcp')
+  const [udp] = prepareRuleImport(data, {...destination, protocol:'udp'})
+  assert.deepEqual(udp, {...tcp, protocol:'udp', proxy_send:'off', proxy_accept:'off'})
+  const backup = {format:'fc-pass', rules:[tcp,udp]}
+  assert.deepEqual(prepareRuleImport(backup,destination), [tcp,udp])
+  assert.deepEqual(prepareRuleImport(backup,{...destination,protocol:'udp'}), [udp,udp])
+  assert.throws(()=>prepareRuleImport({format:'fc-pass',rules:[{...tcp,tls_inbound_id:1}]},{...destination,protocol:'udp'}), /TLS/)
+})

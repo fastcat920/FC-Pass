@@ -3,7 +3,7 @@ import type { RuleInput } from './api'
 export type NyanpassRule = { dest: string[]; listen_port: number; name: string; proxy_protocol?: number; accept_proxy_protocol?: number }
 type LegacyRuleInput = Omit<RuleInput, 'protocol'> & { protocol?: RuleInput['protocol'] | 'tcp_udp' }
 export type RuleImport = { format: 'nyanpass'; rules: NyanpassRule[] } | { format: 'fc-pass'; rules: LegacyRuleInput[] }
-export type ImportDestination = { userID: number; nodeID: number; ingressGroupID?: number; egressNodeID: number; egressGroupID?:number; groupID: number; trustedCIDRs: string[]; randomPorts: boolean }
+export type ImportDestination = { protocol?: "tcp" | "udp"; userID: number; nodeID: number; ingressGroupID?: number; egressNodeID: number; egressGroupID?:number; groupID: number; trustedCIDRs: string[]; randomPorts: boolean }
 
 // Values are verified against Nyanpass exports; unknown modes must never be guessed.
 const proxySendModes: Record<number, string> = {
@@ -51,7 +51,14 @@ export function parseRuleImport(text: string): RuleImport {
 
 export function prepareRuleImport(data: RuleImport, destination: ImportDestination): RuleInput[] {
   if (data.format === 'fc-pass') {
-    const rules = data.rules.flatMap(r => {
+    const rules = data.rules.flatMap((source,index) => {
+      const r = {...source}
+      if (destination.protocol) r.protocol = destination.protocol
+      if (destination.protocol === 'udp') {
+        if (r.tls_inbound_id || r.origin_tls?.enabled) throw new Error(`第 ${index + 1} 条使用 TLS，无法切换为 UDP`)
+        r.proxy_accept = 'off'
+        r.proxy_send = 'off'
+      }
       if (r.ingress_group_id) return [{...r,user_id:destination.userID,targets:[...r.targets]}]
       if (r.protocol === 'tcp_udp' && !r.listen_port) throw new Error('旧合并规则请填写共同监听端口')
       const protocols: ('tcp' | 'udp')[] = r.protocol === 'tcp_udp' ? ['tcp', 'udp'] : [r.protocol || 'tcp']
@@ -67,10 +74,11 @@ export function prepareRuleImport(data: RuleImport, destination: ImportDestinati
     const send = proxySendModes[r.proxy_protocol ?? 0]
     if (send === undefined) throw new Error('不支持此 proxy_protocol 数值')
     return {
-      user_id: destination.userID, node_id: destination.nodeID, ingress_group_id: destination.ingressGroupID || 0, egress_node_id: destination.egressNodeID,egress_group_id:destination.egressGroupID||0,
+      protocol: destination.protocol || 'tcp', user_id: destination.userID, node_id: destination.nodeID, ingress_group_id: destination.ingressGroupID || 0, egress_node_id: destination.egressNodeID,egress_group_id:destination.egressGroupID||0,
       name: r.name, group_id: destination.groupID, listen_port: destination.randomPorts ? 0 : r.listen_port,
       targets: [...r.dest], balance: 'random', speed_mbps: 0, ip_limit: 0, connection_limit: 0,
-      proxy_accept: accept, proxy_send: send, proxy_trusted_cidrs: [], enabled: true,
+      proxy_accept: destination.protocol === 'udp' ? 'off' : accept,
+      proxy_send: destination.protocol === 'udp' ? 'off' : send, proxy_trusted_cidrs: [], enabled: true,
     }
   })
 }

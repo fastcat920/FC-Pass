@@ -5,6 +5,7 @@ import "errors"
 // Only explicitly supplied fields are changed; false and egress zero are values.
 // Ownership, quotas, targets, SNI and listener settings cannot be patched here.
 type RuleBatchPatch struct {
+	Protocol           *string `json:"protocol,omitempty"`
 	IngressGroupID     *int64  `json:"ingress_group_id,omitempty"`
 	NodeID             *int64  `json:"node_id,omitempty"`
 	EgressGroupID      *int64  `json:"egress_group_id,omitempty"`
@@ -15,8 +16,11 @@ type RuleBatchPatch struct {
 }
 
 func (p *RuleBatchPatch) validate() error {
-	if p == nil || p.IngressGroupID == nil && p.NodeID == nil && p.EgressNodeID == nil && p.EgressGroupID == nil && p.Balance == nil && p.ProxyAcceptEnabled == nil && p.ProxySendEnabled == nil {
+	if p == nil || p.Protocol == nil && p.IngressGroupID == nil && p.NodeID == nil && p.EgressNodeID == nil && p.EgressGroupID == nil && p.Balance == nil && p.ProxyAcceptEnabled == nil && p.ProxySendEnabled == nil {
 		return errors.New("请选择至少一个需要更新的字段")
+	}
+	if p.Protocol != nil && *p.Protocol != "tcp" && *p.Protocol != "udp" {
+		return errors.New("批量切换协议仅支持 TCP 或 UDP")
 	}
 	if p.IngressGroupID != nil && (*p.IngressGroupID <= 0 || p.NodeID != nil) {
 		return errors.New("请选择一个有效的入口节点或服务器分组")
@@ -31,6 +35,16 @@ func (p *RuleBatchPatch) validate() error {
 }
 
 func (p *RuleBatchPatch) apply(in *RuleInput) error {
+	if p.Protocol != nil {
+		if *p.Protocol == "udp" {
+			if in.TLSInboundID != 0 || in.OriginTLS.Enabled {
+				return errors.New("共享 TLS 入站和回源 TLS 规则不能切换为 UDP")
+			}
+			in.ProxyAccept = "off"
+			in.ProxySend = "off"
+		}
+		in.Protocol = *p.Protocol
+	}
 	if p.IngressGroupID != nil {
 		if in.TLSInboundID != 0 {
 			return errors.New("共享 TLS 规则不能切换至分组入口")
