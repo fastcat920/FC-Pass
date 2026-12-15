@@ -12,7 +12,7 @@ permissions:
   contents: read
 concurrency:
   group: publish-stable-release
-  cancel-in-progress: false
+  queue: max
 jobs:
   release:
     runs-on: ubuntu-24.04
@@ -95,11 +95,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_REF" == refs/heads/main ]] &&
-             [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
-            echo "A newer main commit is queued for release."
-            exit 0
-          fi
           if [[ "$RELEASE_STATE" == new ]]; then
             gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "FC-Pass $RELEASE_TAG" --generate-notes
           fi
